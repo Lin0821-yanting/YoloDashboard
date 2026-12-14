@@ -1,0 +1,1546 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Columns,
+  Download,
+  Film,
+  GripVertical,
+  Image as ImageIcon,
+  Layers,
+  LayoutGrid,
+  Pause,
+  Play,
+  Plus,
+  Scan,
+  Sliders,
+  Sparkles,
+  Square,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+} from "lucide-react";
+import { api, createQuickVideoSocket } from "../api/client";
+import {
+  ImageModelsResponse,
+  ImageOpCatalogItem,
+  ImageOpInstance,
+  ImagePredictResponse,
+  QuickVideoFramePayload,
+} from "../types";
+
+type MediaTab = "images" | "video";
+type ViewMode = "annotated" | "preprocessed" | "compare" | "grid";
+
+interface ImageQueueItem {
+  id: string;
+  file: File;
+  previewUrl: string;
+  status: "idle" | "running" | "done" | "error";
+  preprocessedB64?: string;
+  result?: ImagePredictResponse;
+  error?: string;
+}
+
+const VIDEO_EXT_RE = /\.(mp4|avi|mov|mkv|wmv|m4v|webm)$/i;
+
+export const ImageStudio: React.FC = () => {
+  const [catalog, setCatalog] = useState<ImageModelsResponse | null>(null);
+  const [mediaTab, setMediaTab] = useState<MediaTab>("images");
+
+  // Multi-image queue
+  const [imageQueue, setImageQueue] = useState<ImageQueueItem[]>([]);
+  const [activeImageId, setActiveImageId] = useState<string | null>(null);
+
+  // Video / Stream source
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoSourceUri, setVideoSourceUri] = useState<string>("");
+  const [videoSessionId, setVideoSessionId] = useState<string | null>(null);
+  const [videoState, setVideoState] = useState<
+    "idle" | "starting" | "running" | "paused" | "completed" | "stopped" | "failed"
+  >("idle");
+  const [videoFrame, setVideoFrame] = useState<QuickVideoFramePayload | null>(null);
+  const videoWsRef = useRef<WebSocket | null>(null);
+
+  // Model selection
+  const [modelMode, setModelMode] = useState<"preset" | "custom">("preset");
+  const [family, setFamily] = useState<string>("yolo11");
+  const [task, setTask] = useState<"det" | "seg">("det");
+  const [size, setSize] = useState<string>("n");
+  const [customModelPath, setCustomModelPath] = useState<string>("");
+  const [conf, setConf] = useState<number>(0.25);
+  const [iou, setIou] = useState<number>(0.45);
+  const [imgsz, setImgsz] = useState<number>(640);
+
+  // Image processing pipeline + drag-and-drop state
+  const [ops, setOps] = useState<ImageOpInstance[]>([]);
+  const [selectedNewOp, setSelectedNewOp] = useState<string>("gaussian_blur");
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
+  // View & execution state
+  const [viewMode, setViewMode] = useState<ViewMode>("annotated");
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [isPredicting, setIsPredicting] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string>("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    api
+      .getImageModels()
+      .then((res) => {
+        setCatalog(res);
+        if (res.local_models.length > 0) {
+          setCustomModelPath(res.local_models[0].path);
+        }
+        if (res.ops_catalog.length > 0) {
+          setSelectedNewOp(res.ops_catalog[0].op);
+        }
+      })
+      .catch((e) => setErrorMsg(String(e)));
+
+    return () => {
+      abortRef.current?.abort();
+      videoWsRef.current?.close();
+    };
+  }, []);
+
+  const resolvedPresetModelName = useMemo(() => {
+    const suffix = task === "seg" ? "-seg" : "";
+    return `${family}${size}${suffix}.pt`;
+  }, [family, size, task]);
+
+  const activeModelName =
+    modelMode === "preset" ? resolvedPresetModelName : customModelPath.trim();
+
+  const isLocalCached = useMemo(() => {
+    if (!catalog) return false;
+    return catalog.local_models.some(
+      (m) => m.name.toLowerCase() === resolvedPresetModelName.toLowerCase()
+    );
+  }, [catalog, resolvedPresetModelName]);
+
+  const opsCatalogMap = useMemo(() => {
+    const m: Record<string, ImageOpCatalogItem> = {};
+    for (const item of catalog?.ops_catalog || []) {
+      m[item.op] = item;
+    }
+    return m;
+  }, [catalog]);
+
+  const serializeOps = (list = ops) =>
+    list.map((o) => ({ op: o.op, enabled: o.enabled, params: o.params }));
+
+  // Live-sync filter/threshold changes to active quick video session
+  useEffect(() => {
+    if (
+      mediaTab === "video" &&
+      videoSessionId &&
+      (videoState === "running" || videoState === "paused")
+    ) {
+      const t = setTimeout(() => {
+        const payload = {
+          action: "update_config",
+          ops: serializeOps(ops),
+          conf,
+          iou,
+          imgsz,
+        };
+        if (videoWsRef.current && videoWsRef.current.readyState === WebSocket.OPEN) {
+          videoWsRef.current.send(JSON.stringify(payload));
+        } else {
+          api.controlQuickVideo(videoSessionId, payload).catch(() => {});
+        }
+      }, 150);
+      return () => clearTimeout(t);
+    }
+  }, [ops, conf, iou, imgsz, mediaTab, videoSessionId, videoState]);
+
+  const activeImageIndex = useMemo(
+    () => imageQueue.findIndex((x) => x.id === activeImageId),
+    [imageQueue, activeImageId]
+  );
+  const activeImage = activeImageIndex >= 0 ? imageQueue[activeImageIndex] : imageQueue[0] || null;
+
+  const handleFilesSelected = (fileList: FileList | null, append = true) => {
+    if (!fileList || fileList.length === 0) return;
+    setErrorMsg("");
+
+    const files = Array.from(fileList);
+    const videos = files.filter((f) => f.type.startsWith("video/") || VIDEO_EXT_RE.test(f.name));
+    const images = files.filter((f) => !videos.includes(f));
+
+    if (videos.length > 0 && images.length === 0) {
+      setMediaTab("video");
+      setVideoFile(videos[0]);
+      setVideoSourceUri("");
+      setVideoFrame(null);
+      setVideoState("idle");
+      if (viewMode === "grid") setViewMode("annotated");
+      return;
+    }
+
+    if (images.length > 0) {
+      setMediaTab("images");
+      const newItems: ImageQueueItem[] = images.map((f) => ({
+        id: `${f.name}_${f.size}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+        status: "idle",
+      }));
+      setImageQueue((prev) => {
+        const next = append ? [...prev, ...newItems] : newItems;
+        if (next.length > 1 && viewMode === "annotated") {
+          setViewMode("grid");
+        }
+        return next;
+      });
+      setActiveImageId((prev) => (append && prev ? prev : newItems[0].id));
+    }
+  };
+
+  const removeImageItem = (id: string) => {
+    setImageQueue((prev) => {
+      const target = prev.find((x) => x.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((x) => x.id !== id);
+      if (activeImageId === id) {
+        setActiveImageId(next[0]?.id || null);
+      }
+      return next;
+    });
+  };
+
+  const clearAllImages = () => {
+    imageQueue.forEach((x) => URL.revokeObjectURL(x.previewUrl));
+    setImageQueue([]);
+    setActiveImageId(null);
+  };
+
+  // Preprocessing pipeline management
+  const addOp = (opKey: string) => {
+    const schema = opsCatalogMap[opKey];
+    if (!schema) return;
+    const defaults: Record<string, number | boolean> = {};
+    Object.entries(schema.params).forEach(([k, v]) => {
+      defaults[k] = v.default;
+    });
+    setOps((prev) => [
+      ...prev,
+      {
+        uid: `${opKey}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        op: opKey,
+        label: schema.label,
+        enabled: true,
+        params: defaults,
+      },
+    ]);
+  };
+
+  const moveOp = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || toIndex < 0 || toIndex >= ops.length) return;
+    setOps((prev) => {
+      const copy = [...prev];
+      const [removed] = copy.splice(fromIndex, 1);
+      copy.splice(toIndex, 0, removed);
+      return copy;
+    });
+  };
+
+  const updateOpParam = (uid: string, key: string, value: number | boolean) => {
+    setOps((prev) =>
+      prev.map((item) =>
+        item.uid === uid ? { ...item, params: { ...item.params, [key]: value } } : item
+      )
+    );
+  };
+
+  const handlePreviewFilters = async () => {
+    if (!activeImage) {
+      setErrorMsg("請先上傳至少一張圖片");
+      return;
+    }
+    setLoadingPreview(true);
+    setErrorMsg("");
+    try {
+      const res = await api.previewImageOps(activeImage.file, serializeOps());
+      setImageQueue((prev) =>
+        prev.map((item) =>
+          item.id === activeImage.id
+            ? { ...item, preprocessedB64: res.preprocessed_jpeg_b64 }
+            : item
+        )
+      );
+      setViewMode("preprocessed");
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const handleCancelPredict = () => {
+    abortRef.current?.abort();
+    if (videoSessionId) {
+      api.controlQuickVideo(videoSessionId, { action: "stop" }).catch(() => {});
+    }
+  };
+
+  // Multi-image batch recognition
+  const handlePredictImages = async () => {
+    if (imageQueue.length === 0) {
+      setErrorMsg("請先上傳至少一張圖片");
+      return;
+    }
+    if (!activeModelName) {
+      setErrorMsg("請選擇或輸入 YOLO 模型名稱 / 路徑");
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setIsPredicting(true);
+    setErrorMsg("");
+    setBatchProgress({ current: 0, total: imageQueue.length });
+
+    const serializedOps = serializeOps();
+    const queueSnapshot = [...imageQueue];
+
+    try {
+      for (let i = 0; i < queueSnapshot.length; i++) {
+        if (controller.signal.aborted) break;
+        const item = queueSnapshot[i];
+        setBatchProgress({ current: i + 1, total: queueSnapshot.length });
+        setImageQueue((prev) =>
+          prev.map((x) => (x.id === item.id ? { ...x, status: "running", error: undefined } : x))
+        );
+
+        try {
+          const res = await api.predictImage(item.file, {
+            modelName: activeModelName,
+            conf,
+            iou,
+            imgsz,
+            ops: serializedOps,
+            signal: controller.signal,
+          });
+          setImageQueue((prev) =>
+            prev.map((x) =>
+              x.id === item.id
+                ? {
+                    ...x,
+                    status: "done",
+                    preprocessedB64: res.preprocessed_jpeg_b64,
+                    result: res,
+                  }
+                : x
+            )
+          );
+          if (i === 0 && queueSnapshot.length === 1) {
+            setViewMode("annotated");
+          }
+        } catch (err) {
+          if (controller.signal.aborted) {
+            setImageQueue((prev) =>
+              prev.map((x) => (x.id === item.id && x.status === "running" ? { ...x, status: "idle" } : x))
+            );
+            break;
+          }
+          const msg = err instanceof Error ? err.message : String(err);
+          setImageQueue((prev) =>
+            prev.map((x) => (x.id === item.id ? { ...x, status: "error", error: msg } : x))
+          );
+          setErrorMsg(msg);
+        }
+      }
+      if (queueSnapshot.length > 1 && viewMode !== "compare" && viewMode !== "preprocessed") {
+        setViewMode("grid");
+      }
+    } finally {
+      setIsPredicting(false);
+      setBatchProgress(null);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+    }
+  };
+
+  // Real-time video recognition
+  const handleStartVideo = async () => {
+    if (!videoFile && !videoSourceUri.trim()) {
+      setErrorMsg("請先上傳影片檔案或輸入攝影機索引 (如 0) / RTSP 位址");
+      return;
+    }
+    if (!activeModelName) {
+      setErrorMsg("請選擇或輸入 YOLO 模型名稱 / 路徑");
+      return;
+    }
+
+    videoWsRef.current?.close();
+    setErrorMsg("");
+    setVideoState("starting");
+    setVideoFrame(null);
+    if (viewMode === "grid") setViewMode("annotated");
+
+    try {
+      const started = await api.startQuickVideo({
+        file: videoFile,
+        sourceUri: videoSourceUri.trim(),
+        modelName: activeModelName,
+        conf,
+        iou,
+        imgsz,
+        ops: serializeOps(),
+      });
+      setVideoSessionId(started.session_id);
+
+      const ws = createQuickVideoSocket(started.session_id);
+      videoWsRef.current = ws;
+
+      ws.onmessage = (ev) => {
+        try {
+          const msg: QuickVideoFramePayload = JSON.parse(ev.data);
+          if (msg.type === "frame") {
+            setVideoFrame(msg);
+            setVideoState(msg.paused ? "paused" : "running");
+          } else if (msg.type === "status") {
+            setVideoState((msg.status as "completed" | "stopped") || "completed");
+          } else if (msg.type === "error") {
+            setErrorMsg(msg.message || "影片辨識發生錯誤");
+            setVideoState("failed");
+          }
+        } catch {
+          // ignore malformed payload
+        }
+      };
+
+      ws.onerror = () => {
+        setErrorMsg("影片即時串流連線中斷");
+        setVideoState((prev) => (prev === "running" || prev === "starting" ? "failed" : prev));
+      };
+
+      ws.onclose = () => {
+        setVideoState((prev) =>
+          prev === "running" || prev === "starting" || prev === "paused" ? "stopped" : prev
+        );
+      };
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+      setVideoState("failed");
+    }
+  };
+
+  const sendVideoCmd = async (cmd: Record<string, unknown>) => {
+    if (!videoSessionId) return;
+    if (videoWsRef.current && videoWsRef.current.readyState === WebSocket.OPEN) {
+      videoWsRef.current.send(JSON.stringify(cmd));
+    } else {
+      await api.controlQuickVideo(videoSessionId, cmd);
+    }
+  };
+
+  const handleDownloadResult = () => {
+    const b64 =
+      mediaTab === "video" ? videoFrame?.annotated_jpeg_b64 : activeImage?.result?.annotated_jpeg_b64;
+    if (!b64) return;
+    const a = document.createElement("a");
+    a.href = `data:image/jpeg;base64,${b64}`;
+    const fname =
+      mediaTab === "video"
+        ? `${videoFrame?.filename || "video"}_frame${videoFrame?.frame_idx ?? 0}.jpg`
+        : `yolo_${activeImage?.result?.task || task}_${activeImage?.file.name || "result.jpg"}`;
+    a.download = fname;
+    a.click();
+  };
+
+  // Aggregated stats across all completed images in multi-image batch
+  const batchSummary = useMemo(() => {
+    const completed = imageQueue.filter((x) => x.result);
+    const totalDetections = completed.reduce((acc, x) => acc + (x.result?.detection_count || 0), 0);
+    const classTotals: Record<string, number> = {};
+    for (const item of completed) {
+      for (const [k, v] of Object.entries(item.result?.class_counts || {})) {
+        classTotals[k] = (classTotals[k] || 0) + v;
+      }
+    }
+    return { completedCount: completed.length, totalCount: imageQueue.length, totalDetections, classTotals };
+  }, [imageQueue]);
+
+  // Current active metrics for right sidebar & top bar
+  const currentSummary = mediaTab === "video" ? videoFrame : activeImage?.result || null;
+  const isVideoBusy = videoState === "starting" || videoState === "running" || videoState === "paused";
+
+  return (
+    <div className="grid h-full grid-cols-12 gap-3 bg-slate-50 p-3">
+      {/* Left: Media Upload + Model Selection + Drag-and-Drop Image Processing */}
+      <div className="col-span-4 flex flex-col gap-2.5 overflow-y-auto pr-0.5">
+        {/* 1. Media Source Card (Images Batch / Video Live) */}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+              <Upload className="h-3.5 w-3.5 text-blue-600" /> 1. 媒體來源（支援多圖 / 影片）
+            </h2>
+            <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
+              <button
+                onClick={() => setMediaTab("images")}
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                  mediaTab === "images" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
+                }`}
+              >
+                <ImageIcon className="h-3 w-3" /> 多張圖片
+              </button>
+              <button
+                onClick={() => setMediaTab("video")}
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+                  mediaTab === "video" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
+                }`}
+              >
+                <Film className="h-3 w-3" /> 影片即時
+              </button>
+            </div>
+          </div>
+
+          {mediaTab === "images" ? (
+            <div className="space-y-2">
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleFilesSelected(e.dataTransfer.files, true);
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-3 py-3.5 text-center transition hover:border-blue-400 hover:bg-blue-50/40"
+              >
+                <ImageIcon className="mb-1 h-5 w-5 text-blue-500" />
+                <span className="text-xs font-medium text-slate-700">
+                  {imageQueue.length > 0
+                    ? `已載入 ${imageQueue.length} 張圖片（點擊或拖曳繼續新增）`
+                    : "點擊選擇或拖曳多張圖片至此（支援同時比較多場景）"}
+                </span>
+                <span className="mt-0.5 text-[10px] text-slate-400">
+                  支援 JPG / PNG / BMP / WEBP 多選上傳
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleFilesSelected(e.target.files, true);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+
+              {imageQueue.length > 0 && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>佇列清單 ({imageQueue.length})</span>
+                    <button
+                      onClick={clearAllImages}
+                      disabled={isPredicting}
+                      className="text-rose-600 hover:underline disabled:opacity-40"
+                    >
+                      全部清空
+                    </button>
+                  </div>
+                  <div className="max-h-28 space-y-1 overflow-y-auto pr-0.5">
+                    {imageQueue.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => setActiveImageId(item.id)}
+                        className={`flex cursor-pointer items-center justify-between rounded-md border px-2 py-1 text-[11px] transition ${
+                          activeImage?.id === item.id
+                            ? "border-blue-400 bg-blue-50/70"
+                            : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <img
+                            src={item.previewUrl}
+                            alt=""
+                            className="h-6 w-8 shrink-0 rounded object-cover"
+                          />
+                          <span className="truncate font-medium text-slate-700">
+                            {item.file.name}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {item.status === "running" && (
+                            <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                              辨識中
+                            </span>
+                          )}
+                          {item.status === "done" && item.result && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              {item.result.detection_count} 物件
+                            </span>
+                          )}
+                          {item.status === "error" && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                              失敗
+                            </span>
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeImageItem(item.id);
+                            }}
+                            disabled={isPredicting}
+                            className="text-slate-400 hover:text-rose-600 disabled:opacity-40"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2 text-xs">
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleFilesSelected(e.dataTransfer.files, false);
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-center transition hover:border-blue-400 hover:bg-blue-50/40"
+              >
+                <Film className="mb-1 h-5 w-5 text-blue-500" />
+                <span className="font-medium text-slate-700">
+                  {videoFile ? `已選影片：${videoFile.name}` : "點擊選擇或拖曳影片檔至此"}
+                </span>
+                <span className="mt-0.5 text-[10px] text-slate-400">
+                  支援 MP4 / AVI / MOV / MKV / WEBM
+                </span>
+                <input
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    if (f) {
+                      setVideoFile(f);
+                      setVideoSourceUri("");
+                    }
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <div className="flex items-center gap-1.5">
+                <Camera className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <input
+                  value={videoSourceUri}
+                  onChange={(e) => {
+                    setVideoSourceUri(e.target.value);
+                    if (e.target.value.trim()) setVideoFile(null);
+                  }}
+                  placeholder="或輸入本機攝影機 0 / RTSP URL"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 2. Model Selection Card */}
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+              <Layers className="h-3.5 w-3.5 text-blue-600" /> 2. 模型與任務（det / seg）
+            </h2>
+            <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px]">
+              <button
+                onClick={() => setModelMode("preset")}
+                className={`rounded-md px-2 py-0.5 font-medium ${
+                  modelMode === "preset" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
+                }`}
+              >
+                預訓練模型
+              </button>
+              <button
+                onClick={() => setModelMode("custom")}
+                className={`rounded-md px-2 py-0.5 font-medium ${
+                  modelMode === "custom" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600"
+                }`}
+              >
+                本機 .pt
+              </button>
+            </div>
+          </div>
+
+          {modelMode === "preset" ? (
+            <div className="space-y-2 text-xs">
+              <div className="grid grid-cols-2 gap-1.5">
+                {(catalog?.presets.tasks || [
+                  { id: "det", label: "物件偵測 (det)" },
+                  { id: "seg", label: "實例分割 (seg)" },
+                ]).map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setTask(t.id as "det" | "seg")}
+                    className={`rounded-lg border px-2 py-1.5 text-left text-[11px] font-medium transition ${
+                      task === t.id
+                        ? "border-blue-500 bg-blue-50 text-blue-700"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={family}
+                  onChange={(e) => setFamily(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800"
+                >
+                  {(catalog?.presets.families || ["yolo11", "yolov8"]).map((f) => (
+                    <option key={f} value={f}>
+                      {f.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={size}
+                  onChange={(e) => setSize(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-800"
+                >
+                  {(catalog?.presets.sizes || [
+                    { id: "n", label: "Nano (n)" },
+                    { id: "s", label: "Small (s)" },
+                    { id: "m", label: "Medium (m)" },
+                    { id: "l", label: "Large (l)" },
+                    { id: "x", label: "XLarge (x)" },
+                  ]).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
+                <span className="font-mono text-[11px] font-semibold text-slate-700">
+                  {resolvedPresetModelName}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    isLocalCached
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-blue-100 text-blue-700"
+                  }`}
+                >
+                  {isLocalCached ? "本機快取" : "自動下載"}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5 text-xs">
+              {catalog && catalog.local_models.length > 0 && (
+                <select
+                  value={customModelPath}
+                  onChange={(e) => setCustomModelPath(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800"
+                >
+                  {catalog.local_models.map((m) => (
+                    <option key={m.path} value={m.path}>
+                      {m.name} ({m.path})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                value={customModelPath}
+                onChange={(e) => setCustomModelPath(e.target.value)}
+                placeholder="C:\path\to\best.pt"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800"
+              />
+            </div>
+          )}
+
+          <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2 text-xs">
+            <div>
+              <label className="mb-0.5 block text-[11px] text-slate-500">Conf ({conf})</label>
+              <input
+                type="range"
+                min="0.05"
+                max="0.95"
+                step="0.05"
+                value={conf}
+                onChange={(e) => setConf(parseFloat(e.target.value))}
+                className="w-full accent-blue-600"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[11px] text-slate-500">IoU ({iou})</label>
+              <input
+                type="range"
+                min="0.1"
+                max="0.95"
+                step="0.05"
+                value={iou}
+                onChange={(e) => setIou(parseFloat(e.target.value))}
+                className="w-full accent-blue-600"
+              />
+            </div>
+            <div>
+              <label className="mb-0.5 block text-[11px] text-slate-500">尺寸</label>
+              <select
+                value={imgsz}
+                onChange={(e) => setImgsz(parseInt(e.target.value, 10))}
+                className="w-full rounded border border-slate-200 bg-slate-50 px-1.5 py-1 text-xs text-slate-800"
+              >
+                {[320, 480, 640, 960, 1280].map((sz) => (
+                  <option key={sz} value={sz}>
+                    {sz}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Drag-and-Drop Image Processing Pipeline */}
+        <div className="flex flex-1 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+              <Sliders className="h-3.5 w-3.5 text-blue-600" /> 3. 影像前處理（可拖拉排序）
+            </h2>
+            {ops.length > 0 && (
+              <button
+                onClick={() => setOps([])}
+                className="text-[11px] text-slate-400 hover:text-rose-600"
+              >
+                清空全部
+              </button>
+            )}
+          </div>
+
+          <div className="mb-2 flex gap-1.5">
+            <select
+              value={selectedNewOp}
+              onChange={(e) => setSelectedNewOp(e.target.value)}
+              className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800"
+            >
+              {(catalog?.ops_catalog || []).map((item) => (
+                <option key={item.op} value={item.op}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => addOp(selectedNewOp)}
+              className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> 加入
+            </button>
+          </div>
+
+          <div className="mb-2 flex flex-wrap gap-1">
+            {[
+              { op: "gaussian_blur", text: "+ 高斯模糊" },
+              { op: "sharpen", text: "+ 銳化" },
+              { op: "erode", text: "+ 侵蝕" },
+              { op: "dilate", text: "+ 膨脹" },
+              { op: "clahe", text: "+ 對比增強" },
+            ].map((q) => (
+              <button
+                key={q.op}
+                onClick={() => addOp(q.op)}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+              >
+                {q.text}
+              </button>
+            ))}
+          </div>
+
+          {/* Draggable Pipeline List */}
+          <div className="flex-1 space-y-2 overflow-y-auto pr-0.5">
+            {ops.map((item, idx) => {
+              const schema = opsCatalogMap[item.op];
+              const isDropTarget = dragOverIndex === idx && dragIndex !== idx;
+              return (
+                <div
+                  key={item.uid}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragIndex(idx);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverIndex(idx);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIndex === idx) setDragOverIndex(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragIndex !== null) moveOp(dragIndex, idx);
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  className={`rounded-lg border p-2.5 text-xs transition ${
+                    isDropTarget
+                      ? "border-blue-500 bg-blue-50 ring-2 ring-blue-300"
+                      : item.enabled
+                      ? "border-blue-200 bg-blue-50/30"
+                      : "border-slate-200 bg-slate-50 opacity-60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="cursor-grab text-slate-400 hover:text-slate-700 active:cursor-grabbing"
+                        title="按住拖曳調整順序"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
+                      <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) =>
+                            setOps((prev) =>
+                              prev.map((x) =>
+                                x.uid === item.uid ? { ...x, enabled: e.target.checked } : x
+                              )
+                            )
+                          }
+                        />
+                        <span>
+                          {idx + 1}. {item.label}
+                        </span>
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1 text-slate-400">
+                      <button
+                        onClick={() => moveOp(idx, idx - 1)}
+                        className="hover:text-slate-700"
+                        title="上移"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => moveOp(idx, idx + 1)}
+                        className="hover:text-slate-700"
+                        title="下移"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => setOps((prev) => prev.filter((x) => x.uid !== item.uid))}
+                        className="hover:text-rose-600"
+                        title="移除"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {schema && Object.keys(schema.params).length > 0 && (
+                    <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2">
+                      {Object.entries(schema.params).map(([pkey, ps]) => {
+                        const val = item.params[pkey] ?? ps.default;
+                        return (
+                          <div key={pkey}>
+                            {ps.type === "bool" ? (
+                              <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(val)}
+                                  onChange={(e) =>
+                                    updateOpParam(item.uid, pkey, e.target.checked)
+                                  }
+                                />
+                                {ps.label}
+                              </label>
+                            ) : (
+                              <>
+                                <div className="flex justify-between text-[11px] text-slate-600">
+                                  <span>{ps.label}</span>
+                                  <span className="font-mono font-semibold text-blue-700">
+                                    {String(val)}
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={ps.min}
+                                  max={ps.max}
+                                  step={ps.step}
+                                  value={Number(val)}
+                                  onChange={(e) =>
+                                    updateOpParam(
+                                      item.uid,
+                                      pkey,
+                                      ps.type === "int"
+                                        ? parseInt(e.target.value, 10)
+                                        : parseFloat(e.target.value)
+                                    )
+                                  }
+                                  className="w-full accent-blue-600"
+                                />
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {ops.length === 0 && (
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-center text-[11px] text-slate-400">
+                目前未加入前處理濾鏡，可直接加入並拖曳排序。
+              </div>
+            )}
+          </div>
+
+          {/* Action Buttons */}
+          {mediaTab === "images" ? (
+            <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+              <button
+                onClick={handlePreviewFilters}
+                disabled={!activeImage || loadingPreview || isPredicting}
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                {loadingPreview ? "處理中..." : "預覽前處理"}
+              </button>
+
+              {isPredicting ? (
+                <button
+                  onClick={handleCancelPredict}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  停止 ({batchProgress ? `${batchProgress.current}/${batchProgress.total}` : "..."})
+                </button>
+              ) : (
+                <button
+                  onClick={handlePredictImages}
+                  disabled={imageQueue.length === 0}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {imageQueue.length > 1
+                    ? `批次辨識 (${imageQueue.length} 張)`
+                    : "執行 YOLO 辨識"}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="mt-3 border-t border-slate-100 pt-3">
+              {isVideoBusy ? (
+                <button
+                  onClick={() => sendVideoCmd({ action: "stop" })}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  {videoState === "starting" ? "連線啟動中... 點擊停止" : "停止即時辨識"}
+                </button>
+              ) : (
+                <button
+                  onClick={handleStartVideo}
+                  disabled={!videoFile && !videoSourceUri.trim()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" /> 開始影片即時辨識
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Center: Upgraded Rich Output Switcher + Visual Canvas / Multi-Image Grid */}
+      <div className="col-span-5 flex flex-col gap-2.5 overflow-hidden">
+        {/* Redesigned Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+          {/* Segmented View Switcher */}
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs">
+            <button
+              onClick={() => setViewMode("annotated")}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === "annotated"
+                  ? "bg-white text-blue-700 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Scan className="h-3.5 w-3.5" /> 辨識結果
+            </button>
+            <button
+              onClick={() => setViewMode("preprocessed")}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === "preprocessed"
+                  ? "bg-white text-blue-700 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" /> 前處理
+            </button>
+            <button
+              onClick={() => setViewMode("compare")}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === "compare"
+                  ? "bg-white text-blue-700 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Columns className="h-3.5 w-3.5" /> 三圖對比
+            </button>
+            {mediaTab === "images" && imageQueue.length > 1 && (
+              <button
+                onClick={() => setViewMode("grid")}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                  viewMode === "grid"
+                    ? "bg-white text-blue-700 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> 多圖總覽 ({imageQueue.length})
+              </button>
+            )}
+          </div>
+
+          {/* Right Status + Pager + Download */}
+          <div className="flex items-center gap-1.5 text-[11px]">
+            {currentSummary && (
+              <>
+                <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-bold text-blue-700">
+                  {currentSummary.task?.toUpperCase() || task.toUpperCase()}
+                </span>
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-slate-600">
+                  {mediaTab === "video"
+                    ? `${videoFrame?.actual_fps ?? "-"} FPS`
+                    : `${currentSummary.inference_ms ?? "-"} ms`}
+                </span>
+              </>
+            )}
+
+            {mediaTab === "images" && imageQueue.length > 1 && viewMode !== "grid" && (
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50">
+                <button
+                  onClick={() => {
+                    const prevIdx =
+                      (activeImageIndex - 1 + imageQueue.length) % imageQueue.length;
+                    setActiveImageId(imageQueue[prevIdx].id);
+                  }}
+                  className="p-1 text-slate-600 hover:text-blue-600"
+                  title="上一張"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="px-1.5 font-mono font-semibold text-slate-700">
+                  {activeImageIndex + 1}/{imageQueue.length}
+                </span>
+                <button
+                  onClick={() => {
+                    const nextIdx = (activeImageIndex + 1) % imageQueue.length;
+                    setActiveImageId(imageQueue[nextIdx].id);
+                  }}
+                  className="p-1 text-slate-600 hover:text-blue-600"
+                  title="下一張"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {(activeImage?.result?.annotated_jpeg_b64 || videoFrame?.annotated_jpeg_b64) && (
+              <button
+                onClick={handleDownloadResult}
+                className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                title="下載目前結果圖"
+              >
+                <Download className="h-3.5 w-3.5" /> 下載
+              </button>
+            )}
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Main Viewer Area */}
+        <div className="flex flex-1 flex-col overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+          {mediaTab === "images" ? (
+            imageQueue.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-slate-400">
+                <Sparkles className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                請於左側上傳單張或多張圖片，選擇模型（det / seg）與影像處理功能後執行辨識
+              </div>
+            ) : viewMode === "grid" ? (
+              <div className="grid grid-cols-2 gap-3 overflow-y-auto">
+                {imageQueue.map((item) => {
+                  const thumb = item.result?.annotated_jpeg_b64
+                    ? `data:image/jpeg;base64,${item.result.annotated_jpeg_b64}`
+                    : item.preprocessedB64
+                    ? `data:image/jpeg;base64,${item.preprocessedB64}`
+                    : item.previewUrl;
+                  const isActive = activeImage?.id === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        setActiveImageId(item.id);
+                        setViewMode("annotated");
+                      }}
+                      className={`group cursor-pointer overflow-hidden rounded-xl border bg-slate-50 transition hover:shadow-md ${
+                        isActive ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"
+                      }`}
+                    >
+                      <div className="relative aspect-video bg-slate-900">
+                        <img
+                          src={thumb}
+                          alt={item.file.name}
+                          className="h-full w-full object-contain"
+                        />
+                        <div className="absolute right-2 top-2">
+                          {item.status === "running" && (
+                            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              辨識中...
+                            </span>
+                          )}
+                          {item.status === "done" && item.result && (
+                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                              {item.result.detection_count} 物件 · {item.result.inference_ms}ms
+                            </span>
+                          )}
+                          {item.status === "error" && (
+                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                              失敗
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="p-2">
+                        <div className="truncate text-xs font-semibold text-slate-800">
+                          {item.file.name}
+                        </div>
+                        {item.result && Object.keys(item.result.class_counts).length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {Object.entries(item.result.class_counts).map(([cls, cnt]) => (
+                              <span
+                                key={cls}
+                                className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700"
+                              >
+                                {cls}×{cnt}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : !activeImage ? null : viewMode === "compare" ? (
+              <div className="grid w-full grid-cols-1 gap-3 overflow-y-auto">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-600">
+                    原始圖片 · {activeImage.file.name}
+                  </div>
+                  <img
+                    src={activeImage.previewUrl}
+                    alt="Original"
+                    className="mx-auto max-h-56 rounded object-contain"
+                  />
+                </div>
+                {activeImage.preprocessedB64 && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                    <div className="mb-1 text-[11px] font-semibold text-slate-600">前處理後影像</div>
+                    <img
+                      src={`data:image/jpeg;base64,${activeImage.preprocessedB64}`}
+                      alt="Preprocessed"
+                      className="mx-auto max-h-56 rounded object-contain"
+                    />
+                  </div>
+                )}
+                {activeImage.result?.annotated_jpeg_b64 && (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
+                    <div className="mb-1 text-[11px] font-semibold text-blue-700">
+                      YOLO {activeImage.result.task.toUpperCase()} 辨識結果
+                    </div>
+                    <img
+                      src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
+                      alt="Annotated"
+                      className="mx-auto max-h-60 rounded object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : viewMode === "preprocessed" && activeImage.preprocessedB64 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <img
+                  src={`data:image/jpeg;base64,${activeImage.preprocessedB64}`}
+                  alt="Preprocessed"
+                  className="max-h-full max-w-full rounded-lg object-contain"
+                />
+              </div>
+            ) : activeImage.result?.annotated_jpeg_b64 ? (
+              <div className="flex flex-1 items-center justify-center">
+                <img
+                  src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
+                  alt="YOLO Result"
+                  className="max-h-full max-w-full rounded-lg object-contain"
+                />
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center">
+                <img
+                  src={activeImage.previewUrl}
+                  alt="Original"
+                  className="max-h-full max-w-full rounded-lg object-contain"
+                />
+              </div>
+            )
+          ) : /* Video Live Stream View */ !videoFrame ? (
+            <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-slate-400">
+              <Film className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+              {videoState === "starting"
+                ? "正在載入 YOLO 模型與開啟影像串流..."
+                : "請於左側上傳影片檔或輸入攝影機來源後點擊「開始影片即時辨識」"}
+            </div>
+          ) : viewMode === "compare" ? (
+            <div className="grid w-full grid-cols-1 gap-2.5 overflow-y-auto">
+              {videoFrame.original_jpeg_b64 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-600">原始影格</div>
+                  <img
+                    src={`data:image/jpeg;base64,${videoFrame.original_jpeg_b64}`}
+                    alt="Original Frame"
+                    className="mx-auto max-h-52 rounded object-contain"
+                  />
+                </div>
+              )}
+              {videoFrame.preprocessed_jpeg_b64 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-600">前處理影格</div>
+                  <img
+                    src={`data:image/jpeg;base64,${videoFrame.preprocessed_jpeg_b64}`}
+                    alt="Preprocessed Frame"
+                    className="mx-auto max-h-52 rounded object-contain"
+                  />
+                </div>
+              )}
+              {videoFrame.annotated_jpeg_b64 && (
+                <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-blue-700">
+                    YOLO {videoFrame.task?.toUpperCase()} 即時結果
+                  </div>
+                  <img
+                    src={`data:image/jpeg;base64,${videoFrame.annotated_jpeg_b64}`}
+                    alt="Annotated Frame"
+                    className="mx-auto max-h-56 rounded object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-1 items-center justify-center rounded-lg bg-slate-900">
+              <img
+                src={`data:image/jpeg;base64,${
+                  viewMode === "preprocessed"
+                    ? videoFrame.preprocessed_jpeg_b64
+                    : videoFrame.annotated_jpeg_b64
+                }`}
+                alt="Video Stream"
+                className="max-h-[65vh] w-auto object-contain"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Live Video Controls Bar */}
+        {mediaTab === "video" && videoFrame && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-sm">
+            <div className="flex items-center gap-1.5">
+              {videoState === "paused" ? (
+                <button
+                  onClick={() => sendVideoCmd({ action: "resume" })}
+                  className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
+                >
+                  <Play className="h-3.5 w-3.5" /> 繼續
+                </button>
+              ) : (
+                <button
+                  onClick={() => sendVideoCmd({ action: "pause" })}
+                  disabled={!isVideoBusy}
+                  className="flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 font-medium text-white hover:bg-amber-600 disabled:opacity-40"
+                >
+                  <Pause className="h-3.5 w-3.5" /> 暫停
+                </button>
+              )}
+              <button
+                onClick={() => sendVideoCmd({ action: "step", delta: -1 })}
+                disabled={!isVideoBusy}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+              >
+                上一幀
+              </button>
+              <button
+                onClick={() => sendVideoCmd({ action: "step", delta: 1 })}
+                disabled={!isVideoBusy}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+              >
+                下一幀
+              </button>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <span>
+                Frame {videoFrame.frame_idx}
+                {videoFrame.total_frames ? `/${videoFrame.total_frames}` : ""}
+              </span>
+              <div className="flex items-center gap-1">
+                {[0.25, 0.5, 1, 2].map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => sendVideoCmd({ action: "set_speed", rate: r })}
+                    className={`rounded px-1.5 py-0.5 font-medium ${
+                      (videoFrame.speed_rate ?? 1) === r
+                        ? "bg-blue-600 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {r}x
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Right: Summary & Detections Table */}
+      <div className="col-span-3 flex flex-col gap-3 overflow-hidden">
+        {mediaTab === "images" && imageQueue.length > 1 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <h3 className="mb-2 text-xs font-bold text-slate-800">
+              全批次彙總（{batchSummary.completedCount}/{batchSummary.totalCount} 張已完成）
+            </h3>
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+              <span className="text-slate-600">總偵測物件數</span>
+              <span className="font-bold text-blue-600">{batchSummary.totalDetections}</span>
+            </div>
+            {Object.keys(batchSummary.classTotals).length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(batchSummary.classTotals).map(([cls, cnt]) => (
+                  <span
+                    key={cls}
+                    className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                  >
+                    {cls} × {cnt}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <h3 className="mb-2.5 text-xs font-bold text-slate-800">
+            {mediaTab === "video" ? "目前影格摘要" : "目前圖片摘要"}
+          </h3>
+          {currentSummary ? (
+            <div className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">任務 / 模型</div>
+                  <div className="mt-0.5 truncate font-semibold text-slate-800">
+                    {currentSummary.task?.toUpperCase()} · {currentSummary.model_used}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">偵測數量</div>
+                  <div className="mt-0.5 text-base font-bold text-blue-600">
+                    {currentSummary.detection_count}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">前處理耗時</div>
+                  <div className="mt-0.5 font-mono font-semibold text-slate-700">
+                    {currentSummary.preprocess_ms} ms
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="text-[10px] text-slate-500">YOLO 推論耗時</div>
+                  <div className="mt-0.5 font-mono font-semibold text-emerald-700">
+                    {currentSummary.inference_ms} ms
+                  </div>
+                </div>
+              </div>
+
+              {currentSummary.class_counts && Object.keys(currentSummary.class_counts).length > 0 && (
+                <div>
+                  <div className="mb-1 text-[11px] font-medium text-slate-500">類別統計</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {Object.entries(currentSummary.class_counts).map(([cls, count]) => (
+                      <span
+                        key={cls}
+                        className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700"
+                      >
+                        {cls} × {count}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400">尚未執行辨識。</p>
+          )}
+        </div>
+
+        <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <h3 className="mb-2 border-b border-slate-100 pb-2 text-xs font-bold text-slate-800">
+            物件明細 ({currentSummary?.detections?.length || 0})
+          </h3>
+          <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
+            {(currentSummary?.detections || []).map((det) => (
+              <div key={det.index} className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">
+                    #{det.index} {det.cls_name}
+                  </span>
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono font-semibold text-emerald-700">
+                    {(det.conf * 100).toFixed(1)}%
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-slate-500">
+                  box: [{det.bbox.join(", ")}]
+                </div>
+                {det.has_mask && det.mask_area_px !== null && (
+                  <div className="mt-0.5 font-mono text-[10px] text-indigo-600">
+                    seg mask 面積: {det.mask_area_px} px²
+                  </div>
+                )}
+              </div>
+            ))}
+            {(!currentSummary?.detections || currentSummary.detections.length === 0) && (
+              <p className="text-slate-400">無偵測物件。</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

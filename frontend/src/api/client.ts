@@ -1,0 +1,183 @@
+import {
+  ImageModelsResponse,
+  ImagePredictResponse,
+  Project,
+  RuleMeta,
+  RunRecord,
+  VideoEvent,
+  VideoPlaybackData,
+  VideoRecord,
+} from "../types";
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export const api = {
+  health: () => apiFetch<{ name: string; version: string; status: string }>("/api/health"),
+
+  listProjects: () => apiFetch<{ projects: Project[] }>("/api/projects"),
+  createProject: (data: Omit<Project, "id" | "created_at">) =>
+    apiFetch<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify(data) }),
+  updateProject: (id: string, patch: Partial<Project>) =>
+    apiFetch<{ project: Project }>(`/api/projects/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteProject: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  inspectPath: (path: string) =>
+    apiFetch<{ exists: boolean; is_file: boolean; is_dir: boolean; video_count: number; sample_files?: string[] }>(
+      `/api/projects/utils/inspect-path?path=${encodeURIComponent(path)}`
+    ),
+
+  listRules: () =>
+    apiFetch<{ rules: RuleMeta[]; errors: { file: string; error: string }[]; rules_dir: string }>(
+      "/api/rules"
+    ),
+  reloadRules: () =>
+    apiFetch<{ reloaded: boolean; count: number; errors: { file: string; error: string }[]; rules: RuleMeta[] }>(
+      "/api/rules/reload",
+      { method: "POST" }
+    ),
+
+  listRuns: (projectId?: string) =>
+    apiFetch<{ runs: RunRecord[] }>(
+      projectId ? `/api/runs?project_id=${encodeURIComponent(projectId)}` : "/api/runs"
+    ),
+  startRun: (project_id: string) =>
+    apiFetch<{ run: RunRecord }>("/api/runs/start", {
+      method: "POST",
+      body: JSON.stringify({ project_id }),
+    }),
+  controlRun: (
+    runId: string,
+    payload: {
+      action: string;
+      delta?: number;
+      rate?: number;
+      rule_id?: string;
+      params?: Record<string, unknown>;
+    }
+  ) =>
+    apiFetch<{ ok: boolean }>(`/api/runs/${runId}/control`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  recomputeRun: (runId: string) =>
+    apiFetch<{ run: RunRecord; total_alerts: number }>(`/api/runs/${runId}/recompute`, {
+      method: "POST",
+    }),
+
+  listRunVideos: (runId: string, onlyAlerts = false) =>
+    apiFetch<{ videos: VideoRecord[] }>(
+      `/api/runs/${runId}/videos?only_alerts=${onlyAlerts ? "true" : "false"}`
+    ),
+  getVideoEvents: (videoId: string) =>
+    apiFetch<{ events: VideoEvent[] }>(`/api/videos/${videoId}/events`),
+  getVideoPlayback: (videoId: string) =>
+    apiFetch<VideoPlaybackData>(`/api/videos/${videoId}/playback`),
+  videoStreamUrl: (videoId: string) => `/api/videos/${videoId}/stream`,
+  videoThumbnailUrl: (videoId: string) => `/api/videos/${videoId}/thumbnail`,
+  exportRunCsvUrl: (runId: string) => `/api/runs/${runId}/export-csv`,
+
+  getImageModels: () => apiFetch<ImageModelsResponse>("/api/image/models"),
+  previewImageOps: async (file: File, ops: unknown[], signal?: AbortSignal) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("ops_json", JSON.stringify(ops));
+    const res = await fetch("/api/image/preview-ops", { method: "POST", body: fd, signal });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    return res.json() as Promise<{ width: number; height: number; preprocessed_jpeg_b64: string }>;
+  },
+  predictImage: async (
+    file: File,
+    options: {
+      modelName: string;
+      conf: number;
+      iou: number;
+      imgsz: number;
+      ops: unknown[];
+      signal?: AbortSignal;
+    }
+  ) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("model_name", options.modelName);
+    fd.append("conf", String(options.conf));
+    fd.append("iou", String(options.iou));
+    fd.append("imgsz", String(options.imgsz));
+    fd.append("ops_json", JSON.stringify(options.ops));
+    const res = await fetch("/api/image/predict", {
+      method: "POST",
+      body: fd,
+      signal: options.signal,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    return res.json() as Promise<ImagePredictResponse>;
+  },
+  startQuickVideo: async (options: {
+    file?: File | null;
+    sourceUri?: string;
+    modelName: string;
+    conf: number;
+    iou: number;
+    imgsz: number;
+    ops: unknown[];
+    signal?: AbortSignal;
+  }) => {
+    const fd = new FormData();
+    if (options.file) fd.append("file", options.file);
+    if (options.sourceUri) fd.append("source_uri", options.sourceUri);
+    fd.append("model_name", options.modelName);
+    fd.append("conf", String(options.conf));
+    fd.append("iou", String(options.iou));
+    fd.append("imgsz", String(options.imgsz));
+    fd.append("ops_json", JSON.stringify(options.ops));
+    const res = await fetch("/api/image/video/start", {
+      method: "POST",
+      body: fd,
+      signal: options.signal,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    return res.json() as Promise<{ session_id: string; filename: string }>;
+  },
+  controlQuickVideo: (sessionId: string, payload: Record<string, unknown>) =>
+    apiFetch<{ ok: boolean }>(`/api/image/video/${sessionId}/control`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};
+
+export function createQuickVideoSocket(sessionId: string): WebSocket {
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  return new WebSocket(`${proto}://${window.location.host}/ws/quick-video/${sessionId}`);
+}
+
+export function createLiveSocket(runId: string): WebSocket {
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  return new WebSocket(`${proto}://${window.location.host}/ws/live/${runId}`);
+}

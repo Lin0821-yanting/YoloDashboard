@@ -1,0 +1,387 @@
+import sys
+from pathlib import Path
+import time
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import app.config as app_config
+from app.database import init_db
+from app.engine.inference import inference_engine
+from app.main import app
+from app.rules.base import Detection, FrameContext
+from app.rules.builtin import LineCrossingRule, ObjectRelationRule, RoiZoneRule, ThresholdFilterRule
+from app.rules.loader import RuleRegistry
+
+
+@pytest.fixture()
+def isolated_env(tmp_path, monkeypatch):
+    data_dir = tmp_path / "data"
+    cache_dir = data_dir / "cache"
+    thumbs_dir = data_dir / "thumbnails"
+    exports_dir = data_dir / "exports"
+    db_path = data_dir / "test.db"
+
+    monkeypatch.setattr(app_config, "DATA_DIR", data_dir)
+    monkeypatch.setattr(app_config, "CACHE_DIR", cache_dir)
+    monkeypatch.setattr(app_config, "THUMBNAILS_DIR", thumbs_dir)
+    monkeypatch.setattr(app_config, "EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(app_config, "DB_PATH", db_path)
+
+    init_db(db_path)
+    return tmp_path
+
+
+def _make_sample_video(path: Path, num_frames: int = 15, fps: float = 10.0) -> Path:
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(path), fourcc, fps, (320, 240))
+    for i in range(num_frames):
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        cv2.putText(frame, f"F{i}", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def test_rule_sdk_and_builtin_rules():
+    rois = [
+        {"id": "zone_a", "name": "zone_a", "type": "polygon", "points": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]},
+        {"id": "line_1", "name": "line_1", "type": "line", "points": [[0.5, 0.0], [0.5, 1.0]]},
+    ]
+
+    # 1. ThresholdFilterRule debounce
+    thr_rule = ThresholdFilterRule(params={"target_classes": "person", "min_conf": 0.5, "min_count": 1, "consecutive_frames": 2})
+    state = {}
+    det_person = Detection(cls_id=0, cls_name="person", conf=0.85, bbox=(100, 100, 160, 200), track_id=1)
+
+    r1 = thr_rule.on_frame(FrameContext(0, 0.0, 10.0, 320, 240, [det_person], rois, state))
+    assert r1.triggered is False
+    r2 = thr_rule.on_frame(FrameContext(1, 0.1, 10.0, 320, 240, [det_person], rois, state))
+    assert r2.triggered is True
+
+    # 2. RoiZoneRule dwell
+    roi_rule = RoiZoneRule(params={"roi_name": "zone_a", "target_classes": "person", "min_conf": 0.3, "dwell_seconds": 0.15})
+    roi_state = {}
+    r_roi_1 = roi_rule.on_frame(FrameContext(0, 0.0, 10.0, 320, 240, [det_person], rois, roi_state))
+    assert r_roi_1.triggered is False
+    r_roi_2 = roi_rule.on_frame(FrameContext(1, 0.1, 10.0, 320, 240, [det_person], rois, roi_state))
+    assert r_roi_2.triggered is True
+
+    # 3. LineCrossingRule
+    line_rule = LineCrossingRule(params={"line_name": "line_1", "target_classes": "person", "min_conf": 0.3})
+    line_state = {}
+    left_p = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(100, 80, 140, 160), track_id=42)
+    right_p = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(180, 80, 220, 160), track_id=42)
+    assert line_rule.on_frame(FrameContext(0, 0.0, 10.0, 320, 240, [left_p], rois, line_state)).triggered is False
+    crossed = line_rule.on_frame(FrameContext(1, 0.1, 10.0, 320, 240, [right_p], rois, line_state))
+    assert crossed.triggered is True
+    assert crossed.metrics["total_cross"] == 1
+
+    # 4. ObjectRelationRule (person without helmet)
+    rel_rule = ObjectRelationRule(params={"primary_class": "person", "required_class": "helmet", "dwell_seconds": 0.15})
+    rel_state = {}
+    assert rel_rule.on_frame(FrameContext(0, 0.0, 10.0, 320, 240, [det_person], rois, rel_state)).triggered is False
+    assert rel_rule.on_frame(FrameContext(1, 0.1, 10.0, 320, 240, [det_person], rois, rel_state)).triggered is True
+
+
+def test_custom_rule_hot_reload(tmp_path):
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    rule_file = rules_dir / "my_rule.py"
+    rule_file.write_text(
+        """
+from app.rules.base import BaseRule, FrameContext, RuleResult
+
+class CustomTestRule(BaseRule):
+    rule_id = "custom.my_test"
+    name = "MyTestV1"
+    params = {"threshold": 2}
+    def on_frame(self, ctx: FrameContext) -> RuleResult:
+        return RuleResult(triggered=len(ctx.detections) >= self.params["threshold"], level="alert")
+""",
+        encoding="utf-8",
+    )
+    reg = RuleRegistry(rules_dir=rules_dir)
+    ids = {r["rule_id"]: r["name"] for r in reg.list_rules()}
+    assert ids.get("custom.my_test") == "MyTestV1"
+
+    # Modify custom rule and hot-reload
+    rule_file.write_text(
+        """
+from app.rules.base import BaseRule, FrameContext, RuleResult
+
+class CustomTestRule(BaseRule):
+    rule_id = "custom.my_test"
+    name = "MyTestV2"
+    params = {"threshold": 1}
+    def on_frame(self, ctx: FrameContext) -> RuleResult:
+        return RuleResult(triggered=len(ctx.detections) >= self.params["threshold"], level="alert")
+""",
+        encoding="utf-8",
+    )
+    reg.reload()
+    ids2 = {r["rule_id"]: r["name"] for r in reg.list_rules()}
+    assert ids2.get("custom.my_test") == "MyTestV2"
+
+
+def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
+    video_dir = isolated_env / "videos"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "clip_alert.mp4", num_frames=10, fps=10.0)
+    _make_sample_video(video_dir / "clip_ok.mp4", num_frames=10, fps=10.0)
+
+    # Mock inference_engine so test runs fast without needing a real .pt file
+    frame_counter = {"n": 0}
+
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml"):
+        frame_counter["n"] += 1
+        # clip_alert.mp4 gets 10 frames (first 10 calls) with a person; clip_ok.mp4 gets no detections
+        if frame_counter["n"] <= 10:
+            return [Detection(cls_id=0, cls_name="person", conf=0.92, bbox=(80.0, 60.0, 180.0, 200.0), track_id=1)]
+        return []
+
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
+
+    with TestClient(app) as client:
+        assert client.get("/api/health").json()["version"] == "0.2.0"
+        assert len(client.get("/api/rules").json()["rules"]) >= 4
+
+        # Create project
+        proj_res = client.post(
+            "/api/projects",
+            json={
+                "name": "Test Batch Project",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rois": [],
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 1, "consecutive_frames": 3},
+                    }
+                ],
+                "conf_threshold": 0.25,
+                "tracker": "bytetrack.yaml",
+            },
+        )
+        assert proj_res.status_code == 200
+        project_id = proj_res.json()["project"]["id"]
+
+        # Start run
+        run_res = client.post("/api/runs/start", json={"project_id": project_id})
+        assert run_res.status_code == 200
+        run_id = run_res.json()["run"]["id"]
+
+        # Wait for batch worker completion
+        for _ in range(50):
+            r = client.get(f"/api/runs/{run_id}").json()["run"]
+            if r["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.1)
+        assert r["status"] == "completed"
+
+        # Check Batch Wall filter
+        all_videos = client.get(f"/api/runs/{run_id}/videos").json()["videos"]
+        alert_videos = client.get(f"/api/runs/{run_id}/videos?only_alerts=true").json()["videos"]
+        assert len(all_videos) == 2
+        assert len(alert_videos) == 1
+        assert alert_videos[0]["filename"] == "clip_alert.mp4"
+        assert alert_videos[0]["alert_count"] == 1
+
+        # Playback & streaming endpoints
+        vid_id = alert_videos[0]["id"]
+        pb = client.get(f"/api/videos/{vid_id}/playback").json()
+        assert len(pb["frames"]) == 10
+        assert len(pb["events"]) == 1
+
+        stream_res = client.get(f"/api/videos/{vid_id}/stream", headers={"Range": "bytes=0-100"})
+        assert stream_res.status_code == 206
+
+        csv_res = client.get(f"/api/runs/{run_id}/export-csv")
+        assert csv_res.status_code == 200
+        assert "clip_alert.mp4" in csv_res.text
+
+        # Recompute without rerunning YOLO: raise min_count to 2 -> alerts should become 0!
+        client.patch(
+            f"/api/projects/{project_id}",
+            json={
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 2, "consecutive_frames": 3},
+                    }
+                ]
+            },
+        )
+        recomp = client.post(f"/api/runs/{run_id}/recompute").json()
+        assert recomp["total_alerts"] == 0
+        assert len(client.get(f"/api/runs/{run_id}/videos?only_alerts=true").json()["videos"]) == 0
+
+
+def test_image_ops_and_predict_endpoints(isolated_env, monkeypatch):
+    from app.engine.image_ops import apply_image_pipeline
+
+    img = np.zeros((120, 160, 3), dtype=np.uint8)
+    cv2.rectangle(img, (30, 30), (120, 90), (200, 180, 100), -1)
+
+    processed = apply_image_pipeline(
+        img,
+        [
+            {"op": "gaussian_blur", "enabled": True, "params": {"kernel_size": 5, "sigma": 0}},
+            {"op": "sharpen", "enabled": True, "params": {"strength": 1.2}},
+            {"op": "erode", "enabled": True, "params": {"kernel_size": 3, "iterations": 1}},
+            {"op": "dilate", "enabled": True, "params": {"kernel_size": 3, "iterations": 1}},
+            {"op": "clahe", "enabled": True, "params": {"clip_limit": 2.0, "tile_size": 8}},
+        ],
+    )
+    assert processed.shape == img.shape
+
+    class FakeTensor:
+        def __init__(self, data):
+            self._data = data
+
+        def cpu(self):
+            return self
+
+        def tolist(self):
+            return self._data
+
+    class FakeBoxes:
+        xyxy = FakeTensor([[20.0, 20.0, 110.0, 85.0]])
+        conf = FakeTensor([0.91])
+        cls = FakeTensor([0])
+
+        def __len__(self):
+            return 1
+
+    class FakeMasks:
+        xy = [np.array([[20, 20], [110, 20], [110, 85], [20, 85]], dtype=np.float32)]
+
+    class FakeResult:
+        names = {0: "person"}
+        boxes = FakeBoxes()
+        masks = FakeMasks()
+
+        def plot(self):
+            return img.copy()
+
+    class FakeModel:
+        names = {0: "person"}
+
+        def predict(self, *args, **kwargs):
+            return [FakeResult()]
+
+    monkeypatch.setattr(inference_engine, "get_model", lambda path: FakeModel())
+
+    ok, png_buf = cv2.imencode(".png", img)
+    assert ok
+
+    with TestClient(app) as client:
+        models_res = client.get("/api/image/models")
+        assert models_res.status_code == 200
+        assert "ops_catalog" in models_res.json()
+
+        prev_res = client.post(
+            "/api/image/preview-ops",
+            files={"file": ("sample.png", png_buf.tobytes(), "image/png")},
+            data={"ops_json": '[{"op":"gaussian_blur","enabled":true,"params":{"kernel_size":5}}]'},
+        )
+        assert prev_res.status_code == 200
+        assert prev_res.json()["preprocessed_jpeg_b64"]
+
+        pred_res = client.post(
+            "/api/image/predict",
+            files={"file": ("sample.png", png_buf.tobytes(), "image/png")},
+            data={
+                "model_name": "yolo11n-seg.pt",
+                "conf": "0.25",
+                "iou": "0.45",
+                "imgsz": "640",
+                "ops_json": '[{"op":"sharpen","enabled":true,"params":{"strength":1.5}}]',
+            },
+        )
+        assert pred_res.status_code == 200
+        body = pred_res.json()
+        assert body["task"] == "seg"
+        assert body["detection_count"] == 1
+        assert body["detections"][0]["has_mask"] is True
+        assert body["detections"][0]["mask_area_px"] > 0
+
+
+def test_quick_video_stream_and_ws(isolated_env, monkeypatch):
+    video_path = _make_sample_video(isolated_env / "quick_clip.mp4", num_frames=5, fps=10.0)
+
+    class FakeTensor:
+        def __init__(self, data):
+            self._data = data
+
+        def cpu(self):
+            return self
+
+        def tolist(self):
+            return self._data
+
+    class FakeBoxes:
+        xyxy = FakeTensor([[10.0, 10.0, 90.0, 90.0]])
+        conf = FakeTensor([0.88])
+        cls = FakeTensor([0])
+
+        def __len__(self):
+            return 1
+
+    class FakeResult:
+        names = {0: "car"}
+        boxes = FakeBoxes()
+        masks = None
+
+        def plot(self):
+            return np.zeros((240, 320, 3), dtype=np.uint8)
+
+    class FakeModel:
+        names = {0: "car"}
+
+        def predict(self, *args, **kwargs):
+            return [FakeResult()]
+
+    monkeypatch.setattr(inference_engine, "get_model", lambda path: FakeModel())
+
+    with TestClient(app) as client:
+        with video_path.open("rb") as fh:
+            start_res = client.post(
+                "/api/image/video/start",
+                files={"file": ("quick_clip.mp4", fh, "video/mp4")},
+                data={
+                    "model_name": "yolo11n.pt",
+                    "conf": "0.25",
+                    "iou": "0.45",
+                    "imgsz": "640",
+                    "ops_json": '[{"op":"gaussian_blur","enabled":true,"params":{"kernel_size":3}}]',
+                },
+            )
+        assert start_res.status_code == 200
+        sid = start_res.json()["session_id"]
+
+        frames_seen = []
+        status_seen = None
+        with client.websocket_connect(f"/ws/quick-video/{sid}") as ws:
+            for _ in range(20):
+                msg = ws.receive_json()
+                if msg["type"] == "frame":
+                    frames_seen.append(msg)
+                elif msg["type"] == "status":
+                    status_seen = msg["status"]
+                    break
+        assert len(frames_seen) >= 1
+        assert frames_seen[0]["detection_count"] == 1
+        assert status_seen == "completed"
+
