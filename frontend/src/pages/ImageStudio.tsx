@@ -84,11 +84,16 @@ export const ImageStudio: React.FC = () => {
 
   // View & execution state
   const [viewMode, setViewMode] = useState<ViewMode>("annotated");
+  const [gridLayer, setGridLayer] = useState<"annotated" | "preprocessed" | "original">("annotated");
+  const [gridClassFilter, setGridClassFilter] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewProgress, setPreviewProgress] = useState<{ current: number; total: number } | null>(null);
   const [isPredicting, setIsPredicting] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const abortRef = useRef<AbortController | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     api
@@ -106,6 +111,7 @@ export const ImageStudio: React.FC = () => {
 
     return () => {
       abortRef.current?.abort();
+      previewAbortRef.current?.abort();
       videoWsRef.current?.close();
     };
   }, []);
@@ -260,27 +266,56 @@ export const ImageStudio: React.FC = () => {
     );
   };
 
+  const handleCancelPreview = () => {
+    previewAbortRef.current?.abort();
+  };
+
   const handlePreviewFilters = async () => {
-    if (!activeImage) {
+    if (imageQueue.length === 0) {
       setErrorMsg("請先上傳至少一張圖片");
       return;
     }
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+
     setLoadingPreview(true);
     setErrorMsg("");
+    setStatusNotice("");
+    const serializedOps = serializeOps();
+    const queueSnapshot = [...imageQueue];
+    setPreviewProgress({ current: 0, total: queueSnapshot.length });
+
+    let doneCount = 0;
     try {
-      const res = await api.previewImageOps(activeImage.file, serializeOps());
-      setImageQueue((prev) =>
-        prev.map((item) =>
-          item.id === activeImage.id
-            ? { ...item, preprocessedB64: res.preprocessed_jpeg_b64 }
-            : item
-        )
-      );
-      setViewMode("preprocessed");
-    } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : String(e));
+      for (let i = 0; i < queueSnapshot.length; i++) {
+        if (controller.signal.aborted) break;
+        const item = queueSnapshot[i];
+        setPreviewProgress({ current: i + 1, total: queueSnapshot.length });
+        try {
+          const res = await api.previewImageOps(item.file, serializedOps, controller.signal);
+          doneCount++;
+          setImageQueue((prev) =>
+            prev.map((x) =>
+              x.id === item.id ? { ...x, preprocessedB64: res.preprocessed_jpeg_b64 } : x
+            )
+          );
+        } catch (err) {
+          if (controller.signal.aborted) break;
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (doneCount > 0) {
+        setGridLayer("preprocessed");
+        setViewMode(queueSnapshot.length > 1 ? "grid" : "preprocessed");
+        setStatusNotice(`已完成 ${doneCount} 張影像前處理`);
+      }
     } finally {
       setLoadingPreview(false);
+      setPreviewProgress(null);
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
     }
   };
 
@@ -308,10 +343,13 @@ export const ImageStudio: React.FC = () => {
 
     setIsPredicting(true);
     setErrorMsg("");
+    setStatusNotice("");
+    setGridClassFilter(null);
     setBatchProgress({ current: 0, total: imageQueue.length });
 
     const serializedOps = serializeOps();
     const queueSnapshot = [...imageQueue];
+    let doneCount = 0;
 
     try {
       for (let i = 0; i < queueSnapshot.length; i++) {
@@ -331,6 +369,7 @@ export const ImageStudio: React.FC = () => {
             ops: serializedOps,
             signal: controller.signal,
           });
+          doneCount++;
           setImageQueue((prev) =>
             prev.map((x) =>
               x.id === item.id
@@ -360,12 +399,19 @@ export const ImageStudio: React.FC = () => {
           setErrorMsg(msg);
         }
       }
-      if (queueSnapshot.length > 1 && viewMode !== "compare" && viewMode !== "preprocessed") {
+      if (doneCount > 0) {
+        setGridLayer("annotated");
+        setStatusNotice(`已完成 ${doneCount} 張 YOLO 辨識`);
+      }
+      if (queueSnapshot.length > 1 && viewMode !== "compare") {
         setViewMode("grid");
       }
     } finally {
       setIsPredicting(false);
       setBatchProgress(null);
+      setImageQueue((prev) =>
+        prev.map((x) => (x.status === "running" ? { ...x, status: "idle" } : x))
+      );
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
@@ -465,12 +511,22 @@ export const ImageStudio: React.FC = () => {
     const completed = imageQueue.filter((x) => x.result);
     const totalDetections = completed.reduce((acc, x) => acc + (x.result?.detection_count || 0), 0);
     const classTotals: Record<string, number> = {};
+    const classImageCounts: Record<string, number> = {};
     for (const item of completed) {
       for (const [k, v] of Object.entries(item.result?.class_counts || {})) {
         classTotals[k] = (classTotals[k] || 0) + v;
+        if (v > 0) {
+          classImageCounts[k] = (classImageCounts[k] || 0) + 1;
+        }
       }
     }
-    return { completedCount: completed.length, totalCount: imageQueue.length, totalDetections, classTotals };
+    return {
+      completedCount: completed.length,
+      totalCount: imageQueue.length,
+      totalDetections,
+      classTotals,
+      classImageCounts,
+    };
   }, [imageQueue]);
 
   // Current active metrics for right sidebar & top bar
@@ -1014,14 +1070,24 @@ export const ImageStudio: React.FC = () => {
           {/* Action Buttons */}
           {mediaTab === "images" ? (
             <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
-              <button
-                onClick={handlePreviewFilters}
-                disabled={!activeImage || loadingPreview || isPredicting}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                {loadingPreview ? "處理中..." : "預覽前處理"}
-              </button>
+              {loadingPreview ? (
+                <button
+                  onClick={handleCancelPreview}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-600"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  停止預覽 ({previewProgress ? `${previewProgress.current}/${previewProgress.total}` : "..."})
+                </button>
+              ) : (
+                <button
+                  onClick={handlePreviewFilters}
+                  disabled={imageQueue.length === 0 || isPredicting}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  {imageQueue.length > 1 ? `預覽前處理 (${imageQueue.length} 張)` : "預覽前處理"}
+                </button>
+              )}
 
               {isPredicting ? (
                 <button
@@ -1034,7 +1100,7 @@ export const ImageStudio: React.FC = () => {
               ) : (
                 <button
                   onClick={handlePredictImages}
-                  disabled={imageQueue.length === 0}
+                  disabled={imageQueue.length === 0 || loadingPreview}
                   className="flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
@@ -1174,6 +1240,12 @@ export const ImageStudio: React.FC = () => {
           </div>
         </div>
 
+        {statusNotice && !errorMsg && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">
+            ✓ {statusNotice}
+          </div>
+        )}
+
         {errorMsg && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
             {errorMsg}
@@ -1189,69 +1261,177 @@ export const ImageStudio: React.FC = () => {
                 請於左側上傳單張或多張圖片，選擇模型（det / seg）與影像處理功能後執行辨識
               </div>
             ) : viewMode === "grid" ? (
-              <div className="grid grid-cols-2 gap-3 overflow-y-auto">
-                {imageQueue.map((item) => {
-                  const thumb = item.result?.annotated_jpeg_b64
-                    ? `data:image/jpeg;base64,${item.result.annotated_jpeg_b64}`
-                    : item.preprocessedB64
-                    ? `data:image/jpeg;base64,${item.preprocessedB64}`
-                    : item.previewUrl;
-                  const isActive = activeImage?.id === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => {
-                        setActiveImageId(item.id);
-                        setViewMode("annotated");
-                      }}
-                      className={`group cursor-pointer overflow-hidden rounded-xl border bg-slate-50 transition hover:shadow-md ${
-                        isActive ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"
-                      }`}
-                    >
-                      <div className="relative aspect-video bg-slate-900">
-                        <img
-                          src={thumb}
-                          alt={item.file.name}
-                          className="h-full w-full object-contain"
-                        />
-                        <div className="absolute right-2 top-2">
-                          {item.status === "running" && (
-                            <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              辨識中...
-                            </span>
-                          )}
-                          {item.status === "done" && item.result && (
-                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
-                              {item.result.detection_count} 物件 · {item.result.inference_ms}ms
-                            </span>
-                          )}
-                          {item.status === "error" && (
-                            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              失敗
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="p-2">
-                        <div className="truncate text-xs font-semibold text-slate-800">
-                          {item.file.name}
-                        </div>
-                        {item.result && Object.keys(item.result.class_counts).length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {Object.entries(item.result.class_counts).map(([cls, cnt]) => (
-                              <span
-                                key={cls}
-                                className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700"
-                              >
-                                {cls}×{cnt}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+              <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+                {/* Multi-Image Summary & Layer Control Banner */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs">
+                      <span className="font-bold text-slate-800">
+                        多圖總覽（{imageQueue.length} 張）
+                      </span>
+                      <span className="ml-2 text-slate-500">
+                        {batchSummary.completedCount > 0
+                          ? `共偵測 ${batchSummary.totalDetections} 個物件 · ${Object.keys(batchSummary.classTotals).length} 種類別`
+                          : "尚未執行 YOLO 辨識，可先切換前處理預覽或執行批次辨識"}
+                      </span>
                     </div>
-                  );
-                })}
+
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px]">
+                      {[
+                        { id: "annotated", label: "辨識結果" },
+                        { id: "preprocessed", label: "前處理" },
+                        { id: "original", label: "原圖" },
+                      ].map((layer) => (
+                        <button
+                          key={layer.id}
+                          onClick={() =>
+                            setGridLayer(layer.id as "annotated" | "preprocessed" | "original")
+                          }
+                          className={`rounded-md px-2 py-0.5 font-medium transition ${
+                            gridLayer === layer.id
+                              ? "bg-blue-600 text-white"
+                              : "text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          {layer.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Aggregated Objects Across All Images */}
+                  {batchSummary.completedCount > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2">
+                      <span className="text-[11px] font-medium text-slate-500">總出現物件：</span>
+                      <button
+                        onClick={() => setGridClassFilter(null)}
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                          gridClassFilter === null
+                            ? "bg-slate-800 text-white"
+                            : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        全部 ({batchSummary.totalDetections})
+                      </button>
+                      {Object.entries(batchSummary.classTotals)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([cls, cnt]) => (
+                          <button
+                            key={cls}
+                            onClick={() =>
+                              setGridClassFilter((prev) => (prev === cls ? null : cls))
+                            }
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                              gridClassFilter === cls
+                                ? "bg-blue-600 text-white shadow-sm"
+                                : "border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                            }`}
+                          >
+                            {cls} × {cnt}（{batchSummary.classImageCounts[cls] || 0}張）
+                          </button>
+                        ))}
+                      {Object.keys(batchSummary.classTotals).length === 0 && (
+                        <span className="text-[11px] text-slate-400">全部圖片皆未偵測到目標物件</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Grid Cards */}
+                <div className="grid flex-1 grid-cols-2 gap-3 overflow-y-auto pr-0.5">
+                  {imageQueue
+                    .filter((item) =>
+                      gridClassFilter
+                        ? (item.result?.class_counts?.[gridClassFilter] || 0) > 0
+                        : true
+                    )
+                    .map((item) => {
+                      let thumb = item.previewUrl;
+                      if (gridLayer === "annotated") {
+                        thumb = item.result?.annotated_jpeg_b64
+                          ? `data:image/jpeg;base64,${item.result.annotated_jpeg_b64}`
+                          : item.preprocessedB64
+                          ? `data:image/jpeg;base64,${item.preprocessedB64}`
+                          : item.previewUrl;
+                      } else if (gridLayer === "preprocessed") {
+                        thumb = item.preprocessedB64
+                          ? `data:image/jpeg;base64,${item.preprocessedB64}`
+                          : item.previewUrl;
+                      }
+                      const isActive = activeImage?.id === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => {
+                            setActiveImageId(item.id);
+                            setViewMode(
+                              gridLayer === "preprocessed" && !item.result
+                                ? "preprocessed"
+                                : "annotated"
+                            );
+                          }}
+                          className={`group cursor-pointer overflow-hidden rounded-xl border bg-slate-50 transition hover:shadow-md ${
+                            isActive ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"
+                          }`}
+                        >
+                          <div className="relative aspect-video bg-slate-900">
+                            <img
+                              src={thumb}
+                              alt={item.file.name}
+                              className="h-full w-full object-contain"
+                            />
+                            <div className="absolute left-2 top-2">
+                              {gridLayer === "preprocessed" && item.preprocessedB64 && (
+                                <span className="rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                  已前處理
+                                </span>
+                              )}
+                            </div>
+                            <div className="absolute right-2 top-2">
+                              {item.status === "running" && (
+                                <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  辨識中...
+                                </span>
+                              )}
+                              {item.status === "done" && item.result && (
+                                <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                                  {item.result.detection_count} 物件 · {item.result.inference_ms}ms
+                                </span>
+                              )}
+                              {item.status === "error" && (
+                                <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  失敗
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="p-2">
+                            <div className="truncate text-xs font-semibold text-slate-800">
+                              {item.file.name}
+                            </div>
+                            {item.result && Object.keys(item.result.class_counts).length > 0 ? (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {Object.entries(item.result.class_counts).map(([cls, cnt]) => (
+                                  <span
+                                    key={cls}
+                                    className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700"
+                                  >
+                                    {cls}×{cnt}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : item.result ? (
+                              <div className="mt-1 text-[10px] text-slate-400">未偵測到物件</div>
+                            ) : item.preprocessedB64 ? (
+                              <div className="mt-1 text-[10px] text-blue-600">已套用前處理預覽</div>
+                            ) : (
+                              <div className="mt-1 text-[10px] text-slate-400">待處理</div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
               </div>
             ) : !activeImage ? null : viewMode === "compare" ? (
               <div className="grid w-full grid-cols-1 gap-3 overflow-y-auto">

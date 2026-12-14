@@ -27,6 +27,31 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(new Error("請求逾時，請檢查後端狀態")), timeoutMs);
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      window.clearTimeout(timer);
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 export const api = {
   health: () => apiFetch<{ name: string; version: string; status: string }>("/api/health"),
 
@@ -100,7 +125,12 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     fd.append("ops_json", JSON.stringify(ops));
-    const res = await fetch("/api/image/preview-ops", { method: "POST", body: fd, signal });
+    const res = await fetchWithTimeout(
+      "/api/image/preview-ops",
+      { method: "POST", body: fd },
+      30000,
+      signal
+    );
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.detail || res.statusText);
@@ -125,11 +155,12 @@ export const api = {
     fd.append("iou", String(options.iou));
     fd.append("imgsz", String(options.imgsz));
     fd.append("ops_json", JSON.stringify(options.ops));
-    const res = await fetch("/api/image/predict", {
-      method: "POST",
-      body: fd,
-      signal: options.signal,
-    });
+    const res = await fetchWithTimeout(
+      "/api/image/predict",
+      { method: "POST", body: fd },
+      120000,
+      options.signal
+    );
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.detail || res.statusText);
