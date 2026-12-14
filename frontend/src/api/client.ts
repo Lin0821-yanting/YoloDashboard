@@ -2,6 +2,7 @@ import {
   ImageModelsResponse,
   ImagePredictResponse,
   Project,
+  QuickVideoSummary,
   RuleMeta,
   RunRecord,
   VideoEvent,
@@ -201,6 +202,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getQuickVideoSummary: (sessionId: string) =>
+    apiFetch<QuickVideoSummary>(`/api/image/video/${sessionId}/summary`),
+  quickVideoFrameUrl: (
+    sessionId: string,
+    frameIdx: number,
+    kind: "annotated" | "preprocessed" | "original" = "annotated"
+  ) => `/api/image/video/${sessionId}/frame/${frameIdx}?kind=${kind}`,
+  quickVideoDownloadUrl: (sessionId: string) => `/api/image/video/${sessionId}/download`,
 };
 
 export function createQuickVideoSocket(sessionId: string): WebSocket {

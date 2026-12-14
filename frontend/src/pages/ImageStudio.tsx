@@ -35,10 +35,19 @@ import {
   ImageOpInstance,
   ImagePredictResponse,
   QuickVideoFramePayload,
+  QuickVideoSummary,
 } from "../types";
 
 type MediaTab = "images" | "video";
 type ViewMode = "annotated" | "preprocessed" | "compare" | "grid";
+
+function formatDuration(sec?: number | null): string {
+  if (sec === undefined || sec === null || !Number.isFinite(sec) || sec < 0) return "--:--";
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 interface ImageQueueItem {
   id: string;
@@ -62,13 +71,20 @@ export const ImageStudio: React.FC = () => {
 
   // Video / Stream source
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string>("");
+  const [videoMeta, setVideoMeta] = useState<{ duration: number; width: number; height: number } | null>(null);
   const [videoSourceUri, setVideoSourceUri] = useState<string>("");
   const [videoSessionId, setVideoSessionId] = useState<string | null>(null);
   const [videoState, setVideoState] = useState<
     "idle" | "starting" | "running" | "paused" | "completed" | "stopped" | "failed"
   >("idle");
   const [videoFrame, setVideoFrame] = useState<QuickVideoFramePayload | null>(null);
+  const [videoSummary, setVideoSummary] = useState<QuickVideoSummary | null>(null);
+  const [replayIdx, setReplayIdx] = useState<number>(0);
+  const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
+  const [replaySpeed, setReplaySpeed] = useState<number>(1);
   const videoWsRef = useRef<WebSocket | null>(null);
+  const lastLiveConfigRef = useRef<string>("");
 
   // Model selection
   const [modelMode, setModelMode] = useState<"preset" | "custom">("preset");
@@ -150,14 +166,28 @@ export const ImageStudio: React.FC = () => {
   const serializeOps = (list = ops) =>
     list.map((o) => ({ op: o.op, enabled: o.enabled, params: o.params }));
 
-  // Live-sync filter/threshold changes to active quick video session
   useEffect(() => {
+    if (!videoFile) {
+      setVideoPreviewUrl("");
+      setVideoMeta(null);
+      return;
+    }
+    const url = URL.createObjectURL(videoFile);
+    setVideoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [videoFile]);
+
+  // Live-sync filter/threshold changes ONLY when ops/conf/iou/imgsz actually change
+  useEffect(() => {
+    const sig = JSON.stringify({ ops: serializeOps(ops), conf, iou, imgsz });
     if (
       mediaTab === "video" &&
       videoSessionId &&
       (videoState === "running" || videoState === "paused")
     ) {
+      if (lastLiveConfigRef.current === sig) return;
       const t = setTimeout(() => {
+        lastLiveConfigRef.current = sig;
         const payload = {
           action: "update_config",
           ops: serializeOps(ops),
@@ -172,8 +202,27 @@ export const ImageStudio: React.FC = () => {
         }
       }, 150);
       return () => clearTimeout(t);
+    } else {
+      lastLiveConfigRef.current = sig;
     }
   }, [ops, conf, iou, imgsz, mediaTab, videoSessionId, videoState]);
+
+  // Replay timer for completed video timeline player
+  useEffect(() => {
+    if (!replayPlaying || !videoSummary || videoSummary.processed_frames <= 0) return;
+    const fps = videoSummary.fps > 0 ? videoSummary.fps : 30;
+    const intervalMs = Math.max(25, Math.round(1000 / (fps * replaySpeed)));
+    const timer = window.setInterval(() => {
+      setReplayIdx((prev) => {
+        if (prev + 1 >= videoSummary.processed_frames) {
+          setReplayPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [replayPlaying, videoSummary, replaySpeed]);
 
   const activeImageIndex = useMemo(
     () => imageQueue.findIndex((x) => x.id === activeImageId),
@@ -194,6 +243,9 @@ export const ImageStudio: React.FC = () => {
       setVideoFile(videos[0]);
       setVideoSourceUri("");
       setVideoFrame(null);
+      setVideoSummary(null);
+      setReplayPlaying(false);
+      setReplayIdx(0);
       setVideoState("idle");
       if (viewMode === "grid") setViewMode("annotated");
       return;
@@ -439,8 +491,12 @@ export const ImageStudio: React.FC = () => {
 
     videoWsRef.current?.close();
     setErrorMsg("");
+    setStatusNotice("");
     setVideoState("starting");
     setVideoFrame(null);
+    setVideoSummary(null);
+    setReplayPlaying(false);
+    setReplayIdx(0);
     if (viewMode === "grid") setViewMode("annotated");
 
     try {
@@ -455,6 +511,20 @@ export const ImageStudio: React.FC = () => {
       });
       setVideoSessionId(started.session_id);
 
+      const loadCompletedSummary = (sid: string, autoPlay: boolean) => {
+        api
+          .getQuickVideoSummary(sid)
+          .then((sum) => {
+            setVideoSummary(sum);
+            setReplayIdx(0);
+            setReplayPlaying(autoPlay && sum.processed_frames > 1);
+            setStatusNotice(
+              `影片辨識完成（共 ${sum.processed_frames} 幀，總偵測 ${sum.total_detections} 個物件）`
+            );
+          })
+          .catch(() => {});
+      };
+
       const ws = createQuickVideoSocket(started.session_id);
       videoWsRef.current = ws;
 
@@ -465,7 +535,9 @@ export const ImageStudio: React.FC = () => {
             setVideoFrame(msg);
             setVideoState(msg.paused ? "paused" : "running");
           } else if (msg.type === "status") {
-            setVideoState((msg.status as "completed" | "stopped") || "completed");
+            const finalStatus = (msg.status as "completed" | "stopped") || "completed";
+            setVideoState(finalStatus);
+            loadCompletedSummary(started.session_id, finalStatus === "completed");
           } else if (msg.type === "error") {
             setErrorMsg(msg.message || "影片辨識發生錯誤");
             setVideoState("failed");
@@ -481,9 +553,13 @@ export const ImageStudio: React.FC = () => {
       };
 
       ws.onclose = () => {
-        setVideoState((prev) =>
-          prev === "running" || prev === "starting" || prev === "paused" ? "stopped" : prev
-        );
+        setVideoState((prev) => {
+          if (prev === "running" || prev === "starting" || prev === "paused") {
+            loadCompletedSummary(started.session_id, false);
+            return "stopped";
+          }
+          return prev;
+        });
       };
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
@@ -493,24 +569,34 @@ export const ImageStudio: React.FC = () => {
 
   const sendVideoCmd = async (cmd: Record<string, unknown>) => {
     if (!videoSessionId) return;
+    if (cmd.action === "pause") {
+      setVideoState("paused");
+    } else if (cmd.action === "resume") {
+      setVideoState("running");
+    }
     if (videoWsRef.current && videoWsRef.current.readyState === WebSocket.OPEN) {
       videoWsRef.current.send(JSON.stringify(cmd));
     } else {
-      await api.controlQuickVideo(videoSessionId, cmd);
+      await api.controlQuickVideo(videoSessionId, cmd).catch((e) => {
+        setErrorMsg(e instanceof Error ? e.message : String(e));
+      });
     }
   };
 
   const handleDownloadResult = () => {
-    const b64 =
-      mediaTab === "video" ? videoFrame?.annotated_jpeg_b64 : activeImage?.result?.annotated_jpeg_b64;
+    if (mediaTab === "video") {
+      if (!videoSessionId) return;
+      const a = document.createElement("a");
+      a.href = api.quickVideoDownloadUrl(videoSessionId);
+      a.download = `yolo_${videoFile?.name || "video"}.mp4`;
+      a.click();
+      return;
+    }
+    const b64 = activeImage?.result?.annotated_jpeg_b64;
     if (!b64) return;
     const a = document.createElement("a");
     a.href = `data:image/jpeg;base64,${b64}`;
-    const fname =
-      mediaTab === "video"
-        ? `${videoFrame?.filename || "video"}_frame${videoFrame?.frame_idx ?? 0}.jpg`
-        : `yolo_${activeImage?.result?.task || task}_${activeImage?.file.name || "result.jpg"}`;
-    a.download = fname;
+    a.download = `yolo_${activeImage?.result?.task || task}_${activeImage?.file.name || "result.jpg"}`;
     a.click();
   };
 
@@ -538,8 +624,14 @@ export const ImageStudio: React.FC = () => {
   }, [imageQueue]);
 
   // Current active metrics for right sidebar & top bar
-  const currentSummary = mediaTab === "video" ? videoFrame : activeImage?.result || null;
   const isVideoBusy = videoState === "starting" || videoState === "running" || videoState === "paused";
+  const isVideoReplayReady =
+    mediaTab === "video" && !isVideoBusy && Boolean(videoSummary && videoSummary.frames.length > 0);
+  const activeReplayFrame = isVideoReplayReady
+    ? videoSummary!.frames[Math.min(replayIdx, videoSummary!.frames.length - 1)]
+    : null;
+  const currentSummary =
+    mediaTab === "video" ? activeReplayFrame || videoFrame : activeImage?.result || null;
 
   useEffect(() => {
     setSelectedDetIndex(null);
@@ -741,6 +833,33 @@ export const ImageStudio: React.FC = () => {
                   }}
                 />
               </label>
+              {videoFile && videoPreviewUrl && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
+                    <span className="truncate font-semibold text-slate-700">{videoFile.name}</span>
+                    {videoMeta && (
+                      <span className="shrink-0 font-mono text-slate-500">
+                        {videoMeta.width}×{videoMeta.height} · {formatDuration(videoMeta.duration)}
+                      </span>
+                    )}
+                  </div>
+                  <video
+                    src={videoPreviewUrl}
+                    muted
+                    playsInline
+                    onLoadedMetadata={(e) => {
+                      const v = e.currentTarget;
+                      setVideoMeta({
+                        duration: v.duration || 0,
+                        width: v.videoWidth || 0,
+                        height: v.videoHeight || 0,
+                      });
+                    }}
+                    className="h-24 w-full rounded bg-slate-900 object-contain"
+                  />
+                </div>
+              )}
+
               <div className="flex items-center gap-1.5">
                 <Camera className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 <input
@@ -1220,7 +1339,31 @@ export const ImageStudio: React.FC = () => {
             >
               <Columns className="h-3.5 w-3.5" /> 三圖對比
             </button>
-            {mediaTab === "images" && imageQueue.length > 1 && (
+            {mediaTab === "video" && videoSummary && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <h3 className="mb-2 text-xs font-bold text-slate-800">
+              全片辨識統計（共 {videoSummary.processed_frames} 幀）
+            </h3>
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+              <span className="text-slate-600">全片累計偵測框</span>
+              <span className="font-bold text-blue-600">{videoSummary.total_detections}</span>
+            </div>
+            {Object.keys(videoSummary.class_totals).length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(videoSummary.class_totals).map(([cls, cnt]) => (
+                  <span
+                    key={cls}
+                    className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                  >
+                    {cls} × {cnt}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mediaTab === "images" && imageQueue.length > 1 && (
               <button
                 onClick={() => setViewMode("grid")}
                 className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
@@ -1303,13 +1446,15 @@ export const ImageStudio: React.FC = () => {
               </div>
             )}
 
-            {(activeImage?.result?.annotated_jpeg_b64 || videoFrame?.annotated_jpeg_b64) && (
+            {((mediaTab === "images" && activeImage?.result?.annotated_jpeg_b64) ||
+              (mediaTab === "video" && videoSummary?.video_ready)) && (
               <button
                 onClick={handleDownloadResult}
                 className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
-                title="下載目前結果圖"
+                title={mediaTab === "video" ? "下載完整辨識結果影片 (.mp4)" : "下載目前結果圖"}
               >
-                <Download className="h-3.5 w-3.5" /> 下載
+                <Download className="h-3.5 w-3.5" />
+                {mediaTab === "video" ? "下載完整影片" : "下載"}
               </button>
             )}
           </div>
@@ -1596,13 +1741,93 @@ export const ImageStudio: React.FC = () => {
                 />
               </div>
             )
-          ) : /* Video Live Stream View */ !videoFrame ? (
-            <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-slate-400">
-              <Film className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-              {videoState === "starting"
-                ? "正在載入 YOLO 模型與開啟影像串流..."
-                : "請於左側上傳影片檔或輸入攝影機來源後點擊「開始影片即時辨識」"}
-            </div>
+          ) : /* Video Preview / Live Stream / Completed Replay View */ isVideoReplayReady &&
+            videoSessionId &&
+            activeReplayFrame ? (
+            viewMode === "compare" ? (
+              <div className="grid w-full grid-cols-1 gap-2.5 overflow-y-auto">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-600">
+                    原始影格 #{activeReplayFrame.frame_idx}
+                  </div>
+                  <img
+                    src={api.quickVideoFrameUrl(videoSessionId, activeReplayFrame.frame_idx, "original")}
+                    alt="Original Frame"
+                    className="mx-auto max-h-52 rounded object-contain"
+                  />
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-slate-600">
+                    前處理影格 #{activeReplayFrame.frame_idx}
+                  </div>
+                  <img
+                    src={api.quickVideoFrameUrl(videoSessionId, activeReplayFrame.frame_idx, "preprocessed")}
+                    alt="Preprocessed Frame"
+                    className="mx-auto max-h-52 rounded object-contain"
+                  />
+                </div>
+                <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2">
+                  <div className="mb-1 text-[11px] font-semibold text-blue-700">
+                    YOLO {activeReplayFrame.task.toUpperCase()} 辨識結果 #{activeReplayFrame.frame_idx}
+                  </div>
+                  <div className="flex justify-center overflow-hidden rounded">
+                    <div className="relative inline-block" style={zoomTransformStyle}>
+                      <img
+                        src={api.quickVideoFrameUrl(videoSessionId, activeReplayFrame.frame_idx, "annotated")}
+                        alt="Annotated Frame"
+                        className="block max-h-56 w-auto rounded object-contain"
+                      />
+                      <DetectionSpotlightOverlay
+                        width={activeReplayFrame.width || 0}
+                        height={activeReplayFrame.height || 0}
+                        selectedDetection={selectedDetection}
+                        hoveredDetection={hoveredDetection}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-900">
+                <div className="relative inline-block" style={zoomTransformStyle}>
+                  <img
+                    src={api.quickVideoFrameUrl(
+                      videoSessionId,
+                      activeReplayFrame.frame_idx,
+                      viewMode === "preprocessed" ? "preprocessed" : "annotated"
+                    )}
+                    alt="Video Replay Frame"
+                    className="block max-h-[62vh] w-auto object-contain"
+                  />
+                  <DetectionSpotlightOverlay
+                    width={activeReplayFrame.width || 0}
+                    height={activeReplayFrame.height || 0}
+                    selectedDetection={selectedDetection}
+                    hoveredDetection={hoveredDetection}
+                  />
+                </div>
+              </div>
+            )
+          ) : !videoFrame ? (
+            videoPreviewUrl && videoState !== "starting" ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg bg-slate-900 p-2">
+                <video
+                  src={videoPreviewUrl}
+                  controls
+                  className="max-h-[62vh] w-auto rounded"
+                />
+                <span className="text-[11px] text-slate-300">
+                  已載入預覽影片（點擊左下角「開始影片即時辨識」開始推論）
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-slate-400">
+                <Film className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                {videoState === "starting"
+                  ? "正在載入 YOLO 模型與開啟影像串流..."
+                  : "請於左側上傳影片檔或輸入攝影機來源後點擊「開始影片即時辨識」"}
+              </div>
+            )
           ) : viewMode === "compare" ? (
             <div className="grid w-full grid-cols-1 gap-2.5 overflow-y-auto">
               {videoFrame.original_jpeg_b64 && (
@@ -1671,55 +1896,82 @@ export const ImageStudio: React.FC = () => {
           )}
         </div>
 
-        {/* Live Video Controls Bar */}
-        {mediaTab === "video" && videoFrame && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-sm">
-            <div className="flex items-center gap-1.5">
-              {videoState === "paused" ? (
-                <button
-                  onClick={() => sendVideoCmd({ action: "resume" })}
-                  className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
-                >
-                  <Play className="h-3.5 w-3.5" /> 繼續
-                </button>
-              ) : (
-                <button
-                  onClick={() => sendVideoCmd({ action: "pause" })}
-                  disabled={!isVideoBusy}
-                  className="flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 font-medium text-white hover:bg-amber-600 disabled:opacity-40"
-                >
-                  <Pause className="h-3.5 w-3.5" /> 暫停
-                </button>
-              )}
-              <button
-                onClick={() => sendVideoCmd({ action: "step", delta: -1 })}
-                disabled={!isVideoBusy}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-              >
-                上一幀
-              </button>
-              <button
-                onClick={() => sendVideoCmd({ action: "step", delta: 1 })}
-                disabled={!isVideoBusy}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-              >
-                下一幀
-              </button>
+        {/* Live Video Timeline & Controls Bar (Streaming OR Completed Replay) */}
+        {mediaTab === "video" && isVideoReplayReady && videoSummary && activeReplayFrame ? (
+          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-sm">
+            {/* Interactive Replay Timeline Scrubber */}
+            <div className="mb-2">
+              <div className="mb-1 flex items-center justify-between text-[11px] text-slate-600">
+                <span className="font-semibold text-emerald-700">
+                  ✓ 完整影片回放（{formatDuration(activeReplayFrame.t)} /{" "}
+                  {formatDuration(videoSummary.processed_frames / (videoSummary.fps || 30))}）
+                </span>
+                <span className="font-mono">
+                  Frame {activeReplayFrame.frame_idx + 1} / {videoSummary.processed_frames}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0, videoSummary.processed_frames - 1)}
+                value={replayIdx}
+                onChange={(e) => {
+                  setReplayPlaying(false);
+                  setReplayIdx(parseInt(e.target.value, 10));
+                }}
+                className="w-full accent-blue-600"
+              />
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-500">
-              <span>
-                Frame {videoFrame.frame_idx}
-                {videoFrame.total_frames ? `/${videoFrame.total_frames}` : ""}
-              </span>
-              <div className="flex items-center gap-1">
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    if (replayIdx >= videoSummary.processed_frames - 1) setReplayIdx(0);
+                    setReplayPlaying((p) => !p);
+                  }}
+                  className="flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 font-medium text-white hover:bg-blue-700"
+                >
+                  {replayPlaying ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5" /> 暫停回放
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" /> 播放完整結果
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIdx((i) => Math.max(0, i - 1));
+                  }}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100"
+                >
+                  上一幀
+                </button>
+                <button
+                  onClick={() => {
+                    setReplayPlaying(false);
+                    setReplayIdx((i) => Math.min(videoSummary.processed_frames - 1, i + 1));
+                  }}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100"
+                >
+                  下一幀
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                <span>倍速:</span>
                 {[0.25, 0.5, 1, 2].map((r) => (
                   <button
                     key={r}
-                    onClick={() => sendVideoCmd({ action: "set_speed", rate: r })}
+                    onClick={() => setReplaySpeed(r)}
                     className={`rounded px-1.5 py-0.5 font-medium ${
-                      (videoFrame.speed_rate ?? 1) === r
+                      replaySpeed === r
                         ? "bg-blue-600 text-white"
-                        : "bg-slate-100 text-slate-600"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                   >
                     {r}x
@@ -1728,11 +1980,110 @@ export const ImageStudio: React.FC = () => {
               </div>
             </div>
           </div>
+        ) : (
+          mediaTab === "video" &&
+          videoFrame && (
+            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-sm">
+              {/* Live Progress Timeline & ETA */}
+              <div className="mb-2">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-blue-700">
+                    辨識進度 {videoFrame.progress_pct ?? 0}% · Frame {(videoFrame.frame_idx ?? 0) + 1}
+                    {videoFrame.total_frames ? ` / ${videoFrame.total_frames}` : ""}
+                  </span>
+                  <span className="font-mono text-slate-600">
+                    已耗時 {formatDuration(videoFrame.elapsed_sec)} · 預估剩餘{" "}
+                    {formatDuration(videoFrame.eta_sec)} · {videoFrame.actual_fps ?? "-"} FPS
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    style={{ width: `${Math.min(100, Math.max(2, videoFrame.progress_pct ?? 0))}%` }}
+                    className="h-full rounded-full bg-blue-600 transition-all duration-200"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {videoState === "paused" ? (
+                    <button
+                      onClick={() => sendVideoCmd({ action: "resume" })}
+                      className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 font-medium text-white hover:bg-emerald-700"
+                    >
+                      <Play className="h-3.5 w-3.5" /> 繼續
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => sendVideoCmd({ action: "pause" })}
+                      disabled={!isVideoBusy}
+                      className="flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 font-medium text-white hover:bg-amber-600 disabled:opacity-40"
+                    >
+                      <Pause className="h-3.5 w-3.5" /> 暫停
+                    </button>
+                  )}
+                  <button
+                    onClick={() => sendVideoCmd({ action: "step", delta: -1 })}
+                    disabled={!isVideoBusy}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    上一幀
+                  </button>
+                  <button
+                    onClick={() => sendVideoCmd({ action: "step", delta: 1 })}
+                    disabled={!isVideoBusy}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    下一幀
+                  </button>
+                </div>
+                <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                  {[0.25, 0.5, 1, 2].map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => sendVideoCmd({ action: "set_speed", rate: r })}
+                      className={`rounded px-1.5 py-0.5 font-medium ${
+                        (videoFrame.speed_rate ?? 1) === r
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {r}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )
         )}
       </div>
 
       {/* Right: Summary & Detections Table */}
       <div className="col-span-3 flex flex-col gap-3 overflow-hidden">
+        {mediaTab === "video" && videoSummary && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <h3 className="mb-2 text-xs font-bold text-slate-800">
+              全片辨識統計（共 {videoSummary.processed_frames} 幀）
+            </h3>
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+              <span className="text-slate-600">全片累計偵測框</span>
+              <span className="font-bold text-blue-600">{videoSummary.total_detections}</span>
+            </div>
+            {Object.keys(videoSummary.class_totals).length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(videoSummary.class_totals).map(([cls, cnt]) => (
+                  <span
+                    key={cls}
+                    className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                  >
+                    {cls} × {cnt}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {mediaTab === "images" && imageQueue.length > 1 && (
           <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
             <h3 className="mb-2 text-xs font-bold text-slate-800">

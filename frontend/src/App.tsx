@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Activity, Film, FolderKanban, Image as ImageIcon, LayoutGrid } from "lucide-react";
 import { api } from "./api/client";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BatchWall } from "./pages/BatchWall";
 import { ImageStudio } from "./pages/ImageStudio";
 import { LiveStudio } from "./pages/LiveStudio";
@@ -17,7 +18,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.2.2");
+  const [appVersion, setAppVersion] = useState("0.3.0");
 
   const refreshProjects = useCallback(async () => {
     const res = await api.listProjects();
@@ -88,41 +89,43 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 overflow-hidden">
-        {tab === "image" && <ImageStudio />}
-        {tab === "projects" && (
-          <ProjectsPage
-            projects={projects}
-            selectedProjectId={selectedProjectId}
-            onSelectProject={setSelectedProjectId}
-            onRefreshProjects={refreshProjects}
-            onStartRun={handleStartRun}
-          />
-        )}
-        {tab === "live" && (
-          <LiveStudio
-            runId={activeRunId}
-            project={selectedProject}
-            onRefreshProjects={refreshProjects}
-            onGoBatchWall={(rid) => {
-              setSelectedBatchRunId(rid);
-              setTab("batch");
-            }}
-          />
-        )}
-        {tab === "batch" && (
-          <BatchWall
-            selectedRunId={selectedBatchRunId}
-            onSelectRunId={setSelectedBatchRunId}
-            onOpenReview={(rid, vid) => {
-              setSelectedBatchRunId(rid);
-              setReviewVideoId(vid);
-              setTab("review");
-            }}
-          />
-        )}
-        {tab === "review" && (
-          <ReviewQueue runId={selectedBatchRunId} initialVideoId={reviewVideoId} />
-        )}
+        <ErrorBoundary>
+          {tab === "image" && <ImageStudio />}
+          {tab === "projects" && (
+            <ProjectsPage
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              onSelectProject={setSelectedProjectId}
+              onRefreshProjects={refreshProjects}
+              onStartRun={handleStartRun}
+            />
+          )}
+          {tab === "live" && (
+            <LiveStudio
+              runId={activeRunId}
+              project={selectedProject}
+              onRefreshProjects={refreshProjects}
+              onGoBatchWall={(rid) => {
+                setSelectedBatchRunId(rid);
+                setTab("batch");
+              }}
+            />
+          )}
+          {tab === "batch" && (
+            <BatchWall
+              selectedRunId={selectedBatchRunId}
+              onSelectRunId={setSelectedBatchRunId}
+              onOpenReview={(rid, vid) => {
+                setSelectedBatchRunId(rid);
+                setReviewVideoId(vid);
+                setTab("review");
+              }}
+            />
+          )}
+          {tab === "review" && (
+            <ReviewQueue runId={selectedBatchRunId} initialVideoId={reviewVideoId} />
+          )}
+        </ErrorBoundary>
       </main>
     </div>
   );

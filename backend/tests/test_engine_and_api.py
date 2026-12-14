@@ -150,7 +150,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.2.2"
+        assert client.get("/api/health").json()["version"] == "0.3.0"
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project
@@ -384,5 +384,23 @@ def test_quick_video_stream_and_ws(isolated_env, monkeypatch):
                     break
         assert len(frames_seen) >= 1
         assert frames_seen[0]["detection_count"] == 1
+        assert "progress_pct" in frames_seen[0]
+        assert "eta_sec" in frames_seen[0]
         assert status_seen == "completed"
+
+        # Verify completed video summary, frame replay, and full MP4 download
+        sum_res = client.get(f"/api/image/video/{sid}/summary")
+        assert sum_res.status_code == 200
+        sum_body = sum_res.json()
+        assert sum_body["processed_frames"] == 5
+        assert sum_body["total_detections"] == 5
+        assert sum_body["video_ready"] is True
+
+        frame_res = client.get(f"/api/image/video/{sid}/frame/2?kind=annotated")
+        assert frame_res.status_code == 200
+        assert len(frame_res.content) > 100
+
+        dl_res = client.get(f"/api/image/video/{sid}/download")
+        assert dl_res.status_code == 200
+        assert len(dl_res.content) > 500
 

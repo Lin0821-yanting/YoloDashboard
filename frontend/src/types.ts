@@ -245,6 +245,9 @@ export interface QuickVideoFramePayload {
   total_frames?: number;
   fps?: number;
   actual_fps?: number;
+  elapsed_sec?: number;
+  eta_sec?: number | null;
+  progress_pct?: number;
   width?: number;
   height?: number;
   paused?: boolean;
@@ -260,4 +263,39 @@ export interface QuickVideoFramePayload {
   annotated_jpeg_b64?: string;
   status?: string;
   message?: string;
+  processed_frames?: number;
+  total_detections?: number;
+  class_totals?: Record<string, number>;
+  video_ready?: boolean;
+}
+
+export interface QuickVideoFrameRecord {
+  frame_idx: number;
+  t: number;
+  task: "det" | "seg";
+  model_used: string;
+  width: number;
+  height: number;
+  preprocess_ms: number;
+  inference_ms: number;
+  detection_count: number;
+  class_counts: Record<string, number>;
+  detections: ImageDetectionItem[];
+}
+
+export interface QuickVideoSummary {
+  session_id: string;
+  filename: string;
+  model_used: string;
+  status: string;
+  error_message?: string | null;
+  fps: number;
+  width: number;
+  height: number;
+  total_frames: number;
+  processed_frames: number;
+  total_detections: number;
+  class_totals: Record<string, number>;
+  video_ready: boolean;
+  frames: QuickVideoFrameRecord[];
 }

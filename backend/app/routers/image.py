@@ -5,8 +5,9 @@ import uuid
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.config import UPLOADS_DIR, ensure_directories
@@ -139,9 +140,42 @@ async def api_start_quick_video(
         iou=iou,
         imgsz=imgsz,
         ops=ops,
-        cleanup_path=cleanup_path,
+        uploaded_path=cleanup_path,
     )
     return {"session_id": sess.session_id, "filename": filename}
+
+
+@router.get("/video/{session_id}/summary")
+def api_quick_video_summary(session_id: str):
+    sess = quick_video_manager.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Quick video session not found")
+    return sess.get_summary()
+
+
+@router.get("/video/{session_id}/frame/{frame_idx}")
+def api_quick_video_frame(session_id: str, frame_idx: int, kind: str = "annotated"):
+    sess = quick_video_manager.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Quick video session not found")
+    jpeg_bytes = sess.get_frame_jpeg(frame_idx, kind=kind)
+    if jpeg_bytes is None:
+        raise HTTPException(status_code=404, detail="Frame not available")
+    return Response(content=jpeg_bytes, media_type="image/jpeg")
+
+
+@router.get("/video/{session_id}/download")
+def api_download_quick_video(session_id: str):
+    sess = quick_video_manager.get(session_id)
+    if not sess or not sess.annotated_mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Annotated video not ready")
+    stem = Path(sess.filename).stem
+    out_name = f"yolo_{stem}.mp4"
+    return FileResponse(
+        path=str(sess.annotated_mp4_path),
+        media_type="video/mp4",
+        filename=out_name,
+    )
 
 
 class QuickVideoControl(BaseModel):
