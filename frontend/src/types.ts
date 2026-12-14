@@ -219,6 +219,7 @@ export interface ImageDetectionItem {
   bbox: [number, number, number, number];
   has_mask: boolean;
   mask_area_px: number | null;
+  mask_polygon?: [number, number][] | null;
 }
 
 export interface ImagePredictResponse {

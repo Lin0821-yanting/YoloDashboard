@@ -12,6 +12,7 @@ import numpy as np
 from app.engine.image_ops import (
     apply_image_pipeline,
     encode_jpeg_b64,
+    extract_detections_from_result,
     resolve_model_identifier,
 )
 from app.engine.inference import inference_engine
@@ -189,45 +190,9 @@ class QuickVideoSession:
         results = model.predict(processed_bgr, conf=conf, iou=iou, imgsz=imgsz, verbose=False)
         t_infer = (time.perf_counter() - t1) * 1000.0
 
-        detections: List[Dict[str, Any]] = []
-        class_counts: Dict[str, int] = {}
-        task_detected = "seg" if "-seg" in model_name.lower() else "det"
-        annotated_bgr = processed_bgr.copy()
-
-        if results:
-            res = results[0]
-            annotated_bgr = res.plot()
-            names = getattr(res, "names", {}) or getattr(model, "names", {}) or {}
-            boxes = getattr(res, "boxes", None)
-            masks = getattr(res, "masks", None)
-            if masks is not None:
-                task_detected = "seg"
-
-            if boxes is not None and len(boxes) > 0:
-                xyxy_list = boxes.xyxy.cpu().tolist()
-                conf_list = boxes.conf.cpu().tolist()
-                cls_list = boxes.cls.cpu().tolist()
-                mask_polys = masks.xy if masks is not None and getattr(masks, "xy", None) is not None else None
-
-                for i in range(len(xyxy_list)):
-                    cid = int(cls_list[i])
-                    cname = str(names.get(cid, cid)) if isinstance(names, dict) else str(cid)
-                    class_counts[cname] = class_counts.get(cname, 0) + 1
-                    item: Dict[str, Any] = {
-                        "index": i + 1,
-                        "cls_id": cid,
-                        "cls_name": cname,
-                        "conf": round(float(conf_list[i]), 4),
-                        "bbox": [round(float(v), 1) for v in xyxy_list[i]],
-                        "has_mask": False,
-                        "mask_area_px": None,
-                    }
-                    if mask_polys is not None and i < len(mask_polys):
-                        poly = mask_polys[i]
-                        if len(poly) >= 3:
-                            item["has_mask"] = True
-                            item["mask_area_px"] = round(float(cv2.contourArea(poly.astype(np.float32))), 1)
-                    detections.append(item)
+        annotated_bgr, detections, class_counts, task_detected = extract_detections_from_result(
+            results, model, processed_bgr, model_name
+        )
 
         return {
             "task": task_detected,

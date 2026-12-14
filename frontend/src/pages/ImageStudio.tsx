@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns,
+  Crosshair,
   Download,
   Film,
   GripVertical,
@@ -16,6 +17,7 @@ import {
   Play,
   Plus,
   Scan,
+  Search,
   Sliders,
   Sparkles,
   Square,
@@ -23,8 +25,10 @@ import {
   Upload,
   Wand2,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { api, createQuickVideoSocket } from "../api/client";
+import { DetectionSpotlightOverlay } from "../components/DetectionSpotlightOverlay";
 import {
   ImageModelsResponse,
   ImageOpCatalogItem,
@@ -92,6 +96,10 @@ export const ImageStudio: React.FC = () => {
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
   const [statusNotice, setStatusNotice] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
+  const [selectedDetIndex, setSelectedDetIndex] = useState<number | null>(null);
+  const [hoveredDetIndex, setHoveredDetIndex] = useState<number | null>(null);
+  const [detSearchText, setDetSearchText] = useState<string>("");
+  const [zoomFocus, setZoomFocus] = useState<boolean>(false);
   const abortRef = useRef<AbortController | null>(null);
   const previewAbortRef = useRef<AbortController | null>(null);
 
@@ -532,6 +540,48 @@ export const ImageStudio: React.FC = () => {
   // Current active metrics for right sidebar & top bar
   const currentSummary = mediaTab === "video" ? videoFrame : activeImage?.result || null;
   const isVideoBusy = videoState === "starting" || videoState === "running" || videoState === "paused";
+
+  useEffect(() => {
+    setSelectedDetIndex(null);
+    setHoveredDetIndex(null);
+  }, [activeImage?.id, mediaTab]);
+
+  const selectedDetection = useMemo(
+    () =>
+      (currentSummary?.detections || []).find((d) => d.index === selectedDetIndex) || null,
+    [currentSummary, selectedDetIndex]
+  );
+
+  const hoveredDetection = useMemo(
+    () =>
+      (currentSummary?.detections || []).find((d) => d.index === hoveredDetIndex) || null,
+    [currentSummary, hoveredDetIndex]
+  );
+
+  const filteredDetections = useMemo(() => {
+    const list = currentSummary?.detections || [];
+    const q = detSearchText.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (d) => d.cls_name.toLowerCase().includes(q) || `#${d.index}`.includes(q)
+    );
+  }, [currentSummary, detSearchText]);
+
+  const zoomTransformStyle = useMemo((): React.CSSProperties => {
+    const w = currentSummary?.width || 0;
+    const h = currentSummary?.height || 0;
+    if (!zoomFocus || !selectedDetection || !w || !h) {
+      return { transform: "scale(1)", transformOrigin: "50% 50%" };
+    }
+    const [x1, y1, x2, y2] = selectedDetection.bbox;
+    const cx = (((x1 + x2) / 2) / w) * 100;
+    const cy = (((y1 + y2) / 2) / h) * 100;
+    return {
+      transform: "scale(1.85)",
+      transformOrigin: `${cx.toFixed(1)}% ${cy.toFixed(1)}%`,
+      transition: "transform 220ms ease-out",
+    };
+  }, [zoomFocus, selectedDetection, currentSummary]);
 
   return (
     <div className="grid h-full grid-cols-12 gap-3 bg-slate-50 p-3">
@@ -1186,6 +1236,31 @@ export const ImageStudio: React.FC = () => {
 
           {/* Right Status + Pager + Download */}
           <div className="flex items-center gap-1.5 text-[11px]">
+            {selectedDetection && (
+              <>
+                <button
+                  onClick={() => setZoomFocus((v) => !v)}
+                  className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
+                    zoomFocus
+                      ? "border-amber-400 bg-amber-100 text-amber-800"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                  title="放大並聚焦至目前定位的物件"
+                >
+                  <ZoomIn className="h-3 w-3" /> 特寫放大
+                </button>
+                <button
+                  onClick={() => {
+                    setSelectedDetIndex(null);
+                    setZoomFocus(false);
+                  }}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  取消定位
+                </button>
+              </>
+            )}
+
             {currentSummary && (
               <>
                 <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono font-bold text-blue-700">
@@ -1460,29 +1535,57 @@ export const ImageStudio: React.FC = () => {
                     <div className="mb-1 text-[11px] font-semibold text-blue-700">
                       YOLO {activeImage.result.task.toUpperCase()} 辨識結果
                     </div>
-                    <img
-                      src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
-                      alt="Annotated"
-                      className="mx-auto max-h-60 rounded object-contain"
-                    />
+                    <div className="flex justify-center overflow-hidden rounded">
+                      <div className="relative inline-block" style={zoomTransformStyle}>
+                        <img
+                          src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
+                          alt="Annotated"
+                          className="block max-h-60 w-auto rounded object-contain"
+                        />
+                        <DetectionSpotlightOverlay
+                          width={activeImage.result.width}
+                          height={activeImage.result.height}
+                          selectedDetection={selectedDetection}
+                          hoveredDetection={hoveredDetection}
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
             ) : viewMode === "preprocessed" && activeImage.preprocessedB64 ? (
-              <div className="flex flex-1 items-center justify-center">
-                <img
-                  src={`data:image/jpeg;base64,${activeImage.preprocessedB64}`}
-                  alt="Preprocessed"
-                  className="max-h-full max-w-full rounded-lg object-contain"
-                />
+              <div className="flex flex-1 items-center justify-center overflow-hidden">
+                <div className="relative inline-block" style={zoomTransformStyle}>
+                  <img
+                    src={`data:image/jpeg;base64,${activeImage.preprocessedB64}`}
+                    alt="Preprocessed"
+                    className="block max-h-[68vh] w-auto rounded-lg object-contain"
+                  />
+                  {activeImage.result && (
+                    <DetectionSpotlightOverlay
+                      width={activeImage.result.width}
+                      height={activeImage.result.height}
+                      selectedDetection={selectedDetection}
+                      hoveredDetection={hoveredDetection}
+                    />
+                  )}
+                </div>
               </div>
             ) : activeImage.result?.annotated_jpeg_b64 ? (
-              <div className="flex flex-1 items-center justify-center">
-                <img
-                  src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
-                  alt="YOLO Result"
-                  className="max-h-full max-w-full rounded-lg object-contain"
-                />
+              <div className="flex flex-1 items-center justify-center overflow-hidden">
+                <div className="relative inline-block" style={zoomTransformStyle}>
+                  <img
+                    src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
+                    alt="YOLO Result"
+                    className="block max-h-[68vh] w-auto rounded-lg object-contain"
+                  />
+                  <DetectionSpotlightOverlay
+                    width={activeImage.result.width}
+                    height={activeImage.result.height}
+                    selectedDetection={selectedDetection}
+                    hoveredDetection={hoveredDetection}
+                  />
+                </div>
               </div>
             ) : (
               <div className="flex flex-1 items-center justify-center">
@@ -1527,25 +1630,43 @@ export const ImageStudio: React.FC = () => {
                   <div className="mb-1 text-[11px] font-semibold text-blue-700">
                     YOLO {videoFrame.task?.toUpperCase()} 即時結果
                   </div>
-                  <img
-                    src={`data:image/jpeg;base64,${videoFrame.annotated_jpeg_b64}`}
-                    alt="Annotated Frame"
-                    className="mx-auto max-h-56 rounded object-contain"
-                  />
+                  <div className="flex justify-center overflow-hidden rounded">
+                    <div className="relative inline-block" style={zoomTransformStyle}>
+                      <img
+                        src={`data:image/jpeg;base64,${videoFrame.annotated_jpeg_b64}`}
+                        alt="Annotated Frame"
+                        className="block max-h-56 w-auto rounded object-contain"
+                      />
+                      <DetectionSpotlightOverlay
+                        width={videoFrame.width || 0}
+                        height={videoFrame.height || 0}
+                        selectedDetection={selectedDetection}
+                        hoveredDetection={hoveredDetection}
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
           ) : (
-            <div className="flex flex-1 items-center justify-center rounded-lg bg-slate-900">
-              <img
-                src={`data:image/jpeg;base64,${
-                  viewMode === "preprocessed"
-                    ? videoFrame.preprocessed_jpeg_b64
-                    : videoFrame.annotated_jpeg_b64
-                }`}
-                alt="Video Stream"
-                className="max-h-[65vh] w-auto object-contain"
-              />
+            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-900">
+              <div className="relative inline-block" style={zoomTransformStyle}>
+                <img
+                  src={`data:image/jpeg;base64,${
+                    viewMode === "preprocessed"
+                      ? videoFrame.preprocessed_jpeg_b64
+                      : videoFrame.annotated_jpeg_b64
+                  }`}
+                  alt="Video Stream"
+                  className="block max-h-[65vh] w-auto object-contain"
+                />
+                <DetectionSpotlightOverlay
+                  width={videoFrame.width || 0}
+                  height={videoFrame.height || 0}
+                  selectedDetection={selectedDetection}
+                  hoveredDetection={hoveredDetection}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -1671,16 +1792,26 @@ export const ImageStudio: React.FC = () => {
 
               {currentSummary.class_counts && Object.keys(currentSummary.class_counts).length > 0 && (
                 <div>
-                  <div className="mb-1 text-[11px] font-medium text-slate-500">類別統計</div>
+                  <div className="mb-1 text-[11px] font-medium text-slate-500">
+                    類別統計（點擊篩選明細）
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {Object.entries(currentSummary.class_counts).map(([cls, count]) => (
-                      <span
-                        key={cls}
-                        className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700"
-                      >
-                        {cls} × {count}
-                      </span>
-                    ))}
+                    {Object.entries(currentSummary.class_counts).map(([cls, count]) => {
+                      const activeFilter = detSearchText.trim().toLowerCase() === cls.toLowerCase();
+                      return (
+                        <button
+                          key={cls}
+                          onClick={() => setDetSearchText(activeFilter ? "" : cls)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                            activeFilter
+                              ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                              : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                          }`}
+                        >
+                          {cls} × {count}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1691,33 +1822,99 @@ export const ImageStudio: React.FC = () => {
         </div>
 
         <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <h3 className="mb-2 border-b border-slate-100 pb-2 text-xs font-bold text-slate-800">
-            物件明細 ({currentSummary?.detections?.length || 0})
-          </h3>
+          <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
+            <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+              <Crosshair className="h-3.5 w-3.5 text-amber-500" />
+              物件明細 ({filteredDetections.length}/{currentSummary?.detections?.length || 0})
+            </h3>
+            {selectedDetIndex !== null && (
+              <button
+                onClick={() => {
+                  setSelectedDetIndex(null);
+                  setZoomFocus(false);
+                }}
+                className="text-[11px] font-medium text-amber-600 hover:underline"
+              >
+                清除定位
+              </button>
+            )}
+          </div>
+
+          {(currentSummary?.detections?.length || 0) > 0 && (
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={detSearchText}
+                onChange={(e) => setDetSearchText(e.target.value)}
+                placeholder="搜尋類別或編號定位..."
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1 pl-7 pr-6 text-[11px] text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+              />
+              {detSearchText && (
+                <button
+                  onClick={() => setDetSearchText("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
-            {(currentSummary?.detections || []).map((det) => (
-              <div key={det.index} className="rounded-lg border border-slate-200 bg-slate-50 p-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">
-                    #{det.index} {det.cls_name}
-                  </span>
-                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono font-semibold text-emerald-700">
-                    {(det.conf * 100).toFixed(1)}%
-                  </span>
-                </div>
-                <div className="mt-1 font-mono text-[10px] text-slate-500">
-                  box: [{det.bbox.join(", ")}]
-                </div>
-                {det.has_mask && det.mask_area_px !== null && (
-                  <div className="mt-0.5 font-mono text-[10px] text-indigo-600">
-                    seg mask 面積: {det.mask_area_px} px²
+            {filteredDetections.map((det) => {
+              const isSelected = selectedDetIndex === det.index;
+              return (
+                <div
+                  key={det.index}
+                  onClick={() => {
+                    const next = isSelected ? null : det.index;
+                    setSelectedDetIndex(next);
+                    if (next !== null && mediaTab === "images" && viewMode === "grid") {
+                      setViewMode("annotated");
+                    }
+                  }}
+                  onMouseEnter={() => setHoveredDetIndex(det.index)}
+                  onMouseLeave={() => setHoveredDetIndex(null)}
+                  className={`cursor-pointer rounded-lg border p-2 transition ${
+                    isSelected
+                      ? "border-amber-400 bg-amber-50 ring-2 ring-amber-200 shadow-sm"
+                      : "border-slate-200 bg-slate-50 hover:border-blue-300 hover:bg-blue-50/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-slate-800">
+                      #{det.index} {det.cls_name}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {isSelected && (
+                        <span className="rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          定位中
+                        </span>
+                      )}
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono font-semibold text-emerald-700">
+                        {(det.conf * 100).toFixed(1)}%
+                      </span>
+                    </div>
                   </div>
-                )}
-              </div>
-            ))}
+                  <div className="mt-1 font-mono text-[10px] text-slate-500">
+                    box: [{det.bbox.join(", ")}]
+                  </div>
+                  {det.has_mask && det.mask_area_px !== null && (
+                    <div className="mt-0.5 font-mono text-[10px] text-indigo-600">
+                      seg mask 面積: {det.mask_area_px} px²
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             {(!currentSummary?.detections || currentSummary.detections.length === 0) && (
               <p className="text-slate-400">無偵測物件。</p>
             )}
+            {currentSummary?.detections &&
+              currentSummary.detections.length > 0 &&
+              filteredDetections.length === 0 && (
+                <p className="text-slate-400">找不到符合「{detSearchText}」的物件。</p>
+              )}
           </div>
         </div>
       </div>

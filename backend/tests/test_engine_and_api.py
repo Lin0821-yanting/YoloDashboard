@@ -150,7 +150,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.2.1"
+        assert client.get("/api/health").json()["version"] == "0.2.2"
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project
@@ -316,6 +316,7 @@ def test_image_ops_and_predict_endpoints(isolated_env, monkeypatch):
         assert body["detection_count"] == 1
         assert body["detections"][0]["has_mask"] is True
         assert body["detections"][0]["mask_area_px"] > 0
+        assert len(body["detections"][0]["mask_polygon"]) >= 3
 
 
 def test_quick_video_stream_and_ws(isolated_env, monkeypatch):
