@@ -116,6 +116,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  createDemoProject: () =>
+    apiFetch<{ project: Project }>("/api/projects/utils/create-demo", { method: "POST" }),
 
   listRules: () =>
     apiFetch<{ rules: RuleMeta[]; errors: { file: string; error: string }[]; rules_dir: string }>(
@@ -126,6 +128,23 @@ export const api = {
       "/api/rules/reload",
       { method: "POST" }
     ),
+  listRuleFiles: () =>
+    apiFetch<{ files: { name: string; size_bytes: number }[]; rules_dir: string }>("/api/rules/files"),
+  readRuleFile: (name: string) =>
+    apiFetch<{ filename: string; exists: boolean; content: string }>(
+      `/api/rules/file?name=${encodeURIComponent(name)}`
+    ),
+  saveRuleFile: (filename: string, content: string) =>
+    apiFetch<{
+      saved: boolean;
+      filename: string;
+      count: number;
+      errors: { file: string; error: string }[];
+      rules: RuleMeta[];
+    }>("/api/rules/file", {
+      method: "PUT",
+      body: JSON.stringify({ filename, content }),
+    }),
 
   listRuns: (projectId?: string) =>
     apiFetch<{ runs: RunRecord[] }>(

@@ -150,7 +150,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.4.1"
+        assert client.get("/api/health").json()["version"] == "0.4.2"
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project
@@ -477,4 +477,40 @@ def test_project_utils_browse_preflight_and_duplicate(isolated_env, monkeypatch)
         dup = client.post(f"/api/projects/{created['id']}/duplicate").json()["project"]
         assert "複製" in dup["name"]
         assert dup["id"] != created["id"]
+
+
+def test_demo_project_and_online_rule_editor(isolated_env, monkeypatch):
+    import app.routers.rules as rules_router
+
+    rules_dir = isolated_env / "rules"
+    rules_dir.mkdir()
+    reg = RuleRegistry(rules_dir=rules_dir)
+    monkeypatch.setattr(rules_router, "RULES_DIR", rules_dir)
+    monkeypatch.setattr(rules_router, "rule_registry", reg)
+
+    with TestClient(app) as client:
+        demo_res = client.post("/api/projects/utils/create-demo")
+        assert demo_res.status_code == 200
+        demo_proj = demo_res.json()["project"]
+        assert Path(demo_proj["source_uri"]).exists()
+
+        # Read template for non-existent rule file
+        tpl = client.get("/api/rules/file?name=demo_rule.py").json()
+        assert tpl["exists"] is False
+        assert "class MyCustomRule" in tpl["content"]
+
+        # Reject invalid syntax cleanly
+        bad = client.put(
+            "/api/rules/file",
+            json={"filename": "demo_rule.py", "content": "def broken(:\n"},
+        )
+        assert bad.status_code == 400
+
+        # Save valid rule and verify hot-reload
+        good = client.put(
+            "/api/rules/file",
+            json={"filename": "demo_rule.py", "content": tpl["content"]},
+        )
+        assert good.status_code == 200
+        assert any(r["rule_id"] == "custom.demo_rule" for r in good.json()["rules"])
 

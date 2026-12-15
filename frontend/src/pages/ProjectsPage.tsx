@@ -5,12 +5,16 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  Code2,
   Copy,
   FolderOpen,
+  History,
+  LayoutGrid,
   Package,
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   Save,
   Search,
   ShieldCheck,
@@ -25,6 +29,7 @@ import {
 import { api } from "../api/client";
 import { PathPickerModal } from "../components/PathPickerModal";
 import { RoiEditorPanel } from "../components/RoiEditorPanel";
+import { RuleEditorModal } from "../components/RuleEditorModal";
 import { PROJECT_TEMPLATES, ProjectTemplate } from "../data/projectTemplates";
 import {
   ModelInspectInfo,
@@ -33,6 +38,7 @@ import {
   ProjectRuleConfig,
   RoiItem,
   RuleMeta,
+  RunRecord,
 } from "../types";
 
 interface ProjectsPageProps {
@@ -41,7 +47,27 @@ interface ProjectsPageProps {
   onSelectProject: (id: string) => void;
   onRefreshProjects: () => Promise<void>;
   onStartRun: (projectId: string) => Promise<void>;
+  onOpenBatchRun?: (runId: string) => void;
 }
+
+const PARAM_HINTS: Record<string, string> = {
+  target_classes: "要監控的類別 (英文逗號分隔)",
+  target_class: "要計數的目標類別",
+  primary_class: "主物件類別 (如 person)",
+  required_class: "需配戴/存在的物件 (如 helmet)",
+  min_conf: "信心度門檻 (0.1~0.95)",
+  dwell_seconds: "持續停留幾秒才觸發警報",
+  consecutive_frames: "連續出現幾幀防抖觸發",
+  min_count: "至少出現幾個物件",
+  max_count: "超過此數量即觸發警報",
+  min_area: "最小框面積 (過濾遠景雜訊)",
+  roi_name: "對應畫布的區域 (ROI) 名稱",
+  line_name: "對應畫布的越線線段名稱",
+  direction: "越線方向 (both / A_to_B / B_to_A)",
+  iou_threshold: "兩物件重疊門檻 (0~1)",
+  max_distance_px: "兩物件中心最大距離 (像素, 0不限)",
+  anchor: "位置基準點 (center / bottom)",
+};
 
 const DEFAULT_FORM = {
   name: "未命名 YOLO 專案",
@@ -58,6 +84,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   onSelectProject,
   onRefreshProjects,
   onStartRun,
+  onOpenBatchRun,
 }) => {
   const [uiMode, setUiMode] = useState<"pro" | "wizard">(projects.length === 0 ? "wizard" : "pro");
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
@@ -95,6 +122,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
 
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [creatingDemo, setCreatingDemo] = useState(false);
+  const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
+  const [projectRuns, setProjectRuns] = useState<RunRecord[]>([]);
   const [noticeMsg, setNoticeMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState<string>("");
 
@@ -136,8 +166,48 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       setModelInfo(null);
       setNoticeMsg("");
       setErrorMsg("");
+      api
+        .listRuns(selectedProject.id)
+        .then((r) => setProjectRuns(r.runs))
+        .catch(() => setProjectRuns([]));
     }
   }, [selectedProject, isCreating]);
+
+  const handleCreateDemo = async () => {
+    setCreatingDemo(true);
+    setErrorMsg("");
+    setNoticeMsg("");
+    try {
+      const res = await api.createDemoProject();
+      await onRefreshProjects();
+      setIsCreating(false);
+      onSelectProject(res.project.id);
+      setUiMode("pro");
+      setNoticeMsg("已建立「入門範例專案」並生成測試影片，可直接點「一鍵預檢」或「開始即時辨識」！");
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCreatingDemo(false);
+    }
+  };
+
+  const applyClassToEnabledRule = (clsName: string) => {
+    const enabledIdx = ruleConfigs.findIndex((r) => r.enabled);
+    if (enabledIdx === -1) {
+      setNoticeMsg(`模型支援類別「${clsName}」（請先在右側勾選一條規則即可套用）`);
+      return;
+    }
+    const target = ruleConfigs[enabledIdx];
+    const key = ["target_classes", "target_class", "primary_class"].find(
+      (k) => k in target.params
+    );
+    if (!key) {
+      setNoticeMsg(`已複製類別名稱：${clsName}`);
+      return;
+    }
+    updateRuleParam(target.rule_id, key, clsName);
+    setNoticeMsg(`已將目標類別「${clsName}」套用至規則 ${target.rule_id}`);
+  };
 
   const applyTemplate = (tpl: ProjectTemplate, keepSource = true) => {
     setSelectedTemplateId(tpl.id);
@@ -348,6 +418,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={handleCreateDemo}
+            disabled={creatingDemo}
+            className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+            title="自動產生測試影片與完整設定，5 秒體驗全部流程"
+          >
+            <Rocket className="h-3.5 w-3.5" />
+            {creatingDemo ? "建立範例中..." : "一鍵建立範例專案"}
+          </button>
+
           <span className="text-slate-500">快速套用範本：</span>
           <select
             value=""
@@ -355,7 +436,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
               const tpl = PROJECT_TEMPLATES.find((t) => t.id === e.target.value);
               if (tpl) applyTemplate(tpl, true);
             }}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
           >
             <option value="" disabled>
               選擇應用場景範本...
@@ -1017,20 +1098,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   <div className="mt-2 rounded-lg border border-indigo-200 bg-white p-2 text-[11px]">
                     <div className="mb-1 flex items-center justify-between font-semibold text-indigo-700">
                       <span>
-                        已載入 · {modelInfo.task} · {modelInfo.class_count} 個類別
+                        已載入 · {modelInfo.task} · {modelInfo.class_count} 個類別（點擊可填入規則）
                       </span>
                       {modelInfo.size_mb && <span className="font-mono">{modelInfo.size_mb} MB</span>}
                     </div>
-                    <div className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
-                      {modelInfo.classes.slice(0, 30).map((c) => (
-                        <span
+                    <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+                      {modelInfo.classes.slice(0, 40).map((c) => (
+                        <button
                           key={c.id}
-                          className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                          type="button"
+                          onClick={() => applyClassToEnabledRule(c.name)}
+                          className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700"
+                          title={`點擊將 "${c.name}" 套用到啟用的規則`}
                         >
                           {c.id}:{c.name}
-                        </span>
+                        </button>
                       ))}
-                      {modelInfo.classes.length > 30 && (
+                      {modelInfo.classes.length > 40 && (
                         <span className="text-[10px] text-slate-400">
                           ...等共 {modelInfo.classes.length} 類
                         </span>
@@ -1223,6 +1307,49 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   </div>
                 </div>
               )}
+              {/* Recent Runs Launchpad */}
+              {!isCreating && projectRuns.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <History className="h-3.5 w-3.5 text-blue-600" />
+                    近期執行紀錄 ({projectRuns.length})
+                  </div>
+                  <div className="max-h-32 space-y-1.5 overflow-y-auto text-[11px]">
+                    {projectRuns.slice(0, 5).map((r) => (
+                      <div
+                        key={r.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <div>
+                          <span className="font-mono text-slate-700">
+                            {r.started_at.slice(0, 19).replace("T", " ")}
+                          </span>
+                          <span
+                            className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              r.status === "completed"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : r.status === "failed"
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-blue-100 text-blue-700"
+                            }`}
+                          >
+                            {r.status}
+                          </span>
+                        </div>
+                        {onOpenBatchRun && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenBatchRun(r.id)}
+                            className="flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-medium text-blue-700 hover:bg-blue-100"
+                          >
+                            <LayoutGrid className="h-3 w-3" /> 查看批次牆
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1233,12 +1360,20 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 <h2 className="text-sm font-bold text-slate-900">判斷邏輯規則庫</h2>
                 <p className="text-[11px] text-slate-500">自訂腳本目錄：{rulesDir || "rules/"}</p>
               </div>
-              <button
-                onClick={handleReloadRules}
-                className="flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> 熱重載 .py
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => setRuleEditorOpen(true)}
+                  className="flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-100"
+                >
+                  <Code2 className="h-3.5 w-3.5" /> 線上編輯 .py
+                </button>
+                <button
+                  onClick={handleReloadRules}
+                  className="flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> 熱重載
+                </button>
+              </div>
             </div>
 
             {ruleErrors.length > 0 && (
@@ -1294,7 +1429,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                           const val = cfg.params[ps.key] ?? ps.default;
                           return (
                             <div key={ps.key}>
-                              <label className="mb-0.5 block text-[11px] text-slate-600">{ps.key}</label>
+                              <label
+                                className="mb-0.5 block text-[11px] font-medium text-slate-700"
+                                title={PARAM_HINTS[ps.key] || ps.key}
+                              >
+                                {ps.key}
+                              </label>
+                              {PARAM_HINTS[ps.key] && (
+                                <p className="mb-1 text-[10px] text-slate-400">
+                                  {PARAM_HINTS[ps.key]}
+                                </p>
+                              )}
                               {ps.type === "bool" ? (
                                 <input
                                   type="checkbox"
@@ -1350,6 +1495,13 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           setPreflight(null);
         }}
         onClose={() => setPickerState((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* Online Custom Python Rule Editor Modal */}
+      <RuleEditorModal
+        open={ruleEditorOpen}
+        onClose={() => setRuleEditorOpen(false)}
+        onSaved={loadRulesAndModels}
       />
     </div>
   );
