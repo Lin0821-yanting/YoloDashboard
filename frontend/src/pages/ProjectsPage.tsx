@@ -1,18 +1,32 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Copy,
   FolderOpen,
+  Package,
   Play,
   Plus,
   RefreshCw,
   Save,
+  Search,
+  ShieldCheck,
   Trash2,
+  Upload,
   Video,
-  Camera,
-  CheckCircle2,
-  AlertTriangle,
+  XCircle,
 } from "lucide-react";
 import { api } from "../api/client";
-import { Project, ProjectRuleConfig, RoiItem, RuleMeta } from "../types";
+import { PathPickerModal } from "../components/PathPickerModal";
+import {
+  ModelInspectInfo,
+  PreflightResponse,
+  Project,
+  ProjectRuleConfig,
+  RoiItem,
+  RuleMeta,
+} from "../types";
 
 interface ProjectsPageProps {
   projects: Project[];
@@ -24,7 +38,7 @@ interface ProjectsPageProps {
 
 const DEFAULT_FORM = {
   name: "未命名 YOLO 專案",
-  model_path: "C:\\Users\\a0905\\yolo11m.pt",
+  model_path: "yolo11n.pt",
   source_type: "folder" as Project["source_type"],
   source_uri: "",
   conf_threshold: 0.25,
@@ -42,30 +56,55 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const [ruleErrors, setRuleErrors] = useState<{ file: string; error: string }[]>([]);
   const [rulesDir, setRulesDir] = useState<string>("");
 
+  const [localModels, setLocalModels] = useState<{ name: string; path: string }[]>([]);
+  const [presetModels, setPresetModels] = useState<{ name: string; label: string; task: string }[]>([]);
+
+  const [projectSearch, setProjectSearch] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [form, setForm] = useState(DEFAULT_FORM);
   const [ruleConfigs, setRuleConfigs] = useState<ProjectRuleConfig[]>([]);
   const [rois, setRois] = useState<RoiItem[]>([]);
-  const [pathInfo, setPathInfo] = useState<string>("");
+
+  const [modelInfo, setModelInfo] = useState<ModelInspectInfo | null>(null);
+  const [inspectingModel, setInspectingModel] = useState(false);
+
+  const [preflight, setPreflight] = useState<PreflightResponse | null>(null);
+  const [runningPreflight, setRunningPreflight] = useState(false);
+  const [uploadingSource, setUploadingSource] = useState(false);
+
+  const [pickerState, setPickerState] = useState<{
+    open: boolean;
+    mode: "dir" | "video" | "model";
+    title: string;
+    initialPath: string;
+    target: "model" | "source";
+  }>({ open: false, mode: "dir", title: "", initialPath: "", target: "source" });
+
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [noticeMsg, setNoticeMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState<string>("");
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId) || null;
 
-  const loadRules = async () => {
+  const loadRulesAndModels = async () => {
     try {
-      const res = await api.listRules();
-      setRules(res.rules);
-      setRuleErrors(res.errors);
-      setRulesDir(res.rules_dir);
+      const [rRes, mRes] = await Promise.all([api.listRules(), api.getProjectModels()]);
+      setRules(rRes.rules);
+      setRuleErrors(rRes.errors);
+      setRulesDir(rRes.rules_dir);
+      setLocalModels(mRes.local_models);
+      setPresetModels(mRes.preset_models);
+      if (projects.length === 0 && mRes.local_models.length > 0 && form.model_path === "yolo11n.pt") {
+        setForm((prev) => ({ ...prev, model_path: mRes.local_models[0].path }));
+      }
     } catch (e) {
       setErrorMsg(String(e));
     }
   };
 
   useEffect(() => {
-    loadRules();
+    loadRulesAndModels();
   }, []);
 
   useEffect(() => {
@@ -80,24 +119,79 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       });
       setRuleConfigs(selectedProject.rules || []);
       setRois(selectedProject.rois || []);
-      setPathInfo("");
+      setPreflight(null);
+      setModelInfo(null);
+      setNoticeMsg("");
       setErrorMsg("");
     }
   }, [selectedProject, isCreating]);
 
-  const handleInspectPath = async () => {
-    if (!form.source_uri.trim()) return;
+  const filteredProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.source_uri.toLowerCase().includes(q) ||
+        p.model_path.toLowerCase().includes(q)
+    );
+  }, [projects, projectSearch]);
+
+  const handleInspectModel = async (loadIfMissing = true) => {
+    if (!form.model_path.trim()) return;
+    setInspectingModel(true);
+    setErrorMsg("");
     try {
-      const res = await api.inspectPath(form.source_uri);
-      if (!res.exists) {
-        setPathInfo("找不到指定路徑");
-      } else if (res.is_dir) {
-        setPathInfo(`資料夾有效，共偵測到 ${res.video_count} 部影片`);
-      } else {
-        setPathInfo(res.video_count > 0 ? "單一影片檔有效" : "檔案存在，但副檔名非支援影片格式");
+      const info = await api.inspectModel(form.model_path, loadIfMissing);
+      setModelInfo(info);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setInspectingModel(false);
+    }
+  };
+
+  const handlePreflight = async () => {
+    setRunningPreflight(true);
+    setErrorMsg("");
+    try {
+      const res = await api.preflightProject({
+        model_path: form.model_path,
+        source_type: form.source_type,
+        source_uri: form.source_uri,
+        rois,
+        rules: ruleConfigs,
+        load_model: true,
+      });
+      setPreflight(res);
+      if (res.model_meta?.loaded) {
+        setModelInfo(res.model_meta);
       }
     } catch (e) {
-      setPathInfo(String(e));
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunningPreflight(false);
+    }
+  };
+
+  const handleUploadVideos = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingSource(true);
+    setErrorMsg("");
+    setNoticeMsg("");
+    try {
+      const res = await api.uploadProjectSource(files);
+      setForm((prev) => ({
+        ...prev,
+        source_type: res.source_type,
+        source_uri: res.source_uri,
+      }));
+      setNoticeMsg(`已上傳 ${res.file_count} 部影片並自動填入來源路徑`);
+      setPreflight(null);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUploadingSource(false);
     }
   };
 
@@ -128,23 +222,18 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const handleSave = async () => {
     setSaving(true);
     setErrorMsg("");
+    setNoticeMsg("");
     try {
       if (isCreating || !selectedProject) {
-        const res = await api.createProject({
-          ...form,
-          rois,
-          rules: ruleConfigs,
-        });
+        const res = await api.createProject({ ...form, rois, rules: ruleConfigs });
         setIsCreating(false);
         await onRefreshProjects();
         onSelectProject(res.project.id);
+        setNoticeMsg("已建立新專案");
       } else {
-        await api.updateProject(selectedProject.id, {
-          ...form,
-          rois,
-          rules: ruleConfigs,
-        });
+        await api.updateProject(selectedProject.id, { ...form, rois, rules: ruleConfigs });
         await onRefreshProjects();
+        setNoticeMsg("已儲存專案設定");
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
@@ -181,6 +270,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       const res = await api.reloadRules();
       setRules(res.rules);
       setRuleErrors(res.errors);
+      setNoticeMsg(`已重新載入 ${res.count} 條規則`);
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -190,22 +280,38 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     <div className="grid h-full grid-cols-12 gap-4 bg-slate-50 p-4">
       {/* Left: Project list */}
       <div className="col-span-3 flex flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-800">專案清單</h2>
+        <div className="mb-2.5 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-slate-800">專案清單 ({projects.length})</h2>
           <button
             onClick={() => {
               setIsCreating(true);
-              setForm(DEFAULT_FORM);
+              setForm({
+                ...DEFAULT_FORM,
+                model_path: localModels[0]?.path || "yolo11n.pt",
+              });
               setRuleConfigs([]);
               setRois([]);
+              setPreflight(null);
+              setModelInfo(null);
             }}
             className="flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700"
           >
             <Plus className="h-3.5 w-3.5" /> 新增專案
           </button>
         </div>
+
+        <div className="relative mb-2.5">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            value={projectSearch}
+            onChange={(e) => setProjectSearch(e.target.value)}
+            placeholder="搜尋專案、模型或路徑..."
+            className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+          />
+        </div>
+
         <div className="flex-1 space-y-2 overflow-y-auto">
-          {projects.map((p) => {
+          {filteredProjects.map((p) => {
             const active = !isCreating && p.id === selectedProjectId;
             return (
               <div
@@ -220,50 +326,79 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">{p.name}</span>
-                  <button
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await api.deleteProject(p.id);
-                      await onRefreshProjects();
-                    }}
-                    className="text-slate-400 hover:text-rose-600"
-                    title="刪除專案"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-semibold text-slate-800">{p.name}</span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const res = await api.duplicateProject(p.id);
+                        await onRefreshProjects();
+                        onSelectProject(res.project.id);
+                      }}
+                      className="text-slate-400 hover:text-blue-600"
+                      title="複製專案"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        await api.deleteProject(p.id);
+                        await onRefreshProjects();
+                      }}
+                      className="text-slate-400 hover:text-rose-600"
+                      title="刪除專案"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="mt-1 truncate text-xs text-slate-500">
                   {p.source_type}: {p.source_uri || "(未設定)"}
                 </div>
-                <div className="mt-1 text-[11px] font-medium text-blue-600">
-                  啟用規則: {(p.rules || []).filter((r) => r.enabled).length} 條
+                <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-blue-600">
+                    啟用規則: {(p.rules || []).filter((r) => r.enabled).length} 條
+                  </span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+                    ROI {(p.rois || []).length}
+                  </span>
                 </div>
               </div>
             );
           })}
-          {projects.length === 0 && (
+          {filteredProjects.length === 0 && (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
-              尚未建立專案，請點擊右上角「新增專案」或於右側直接填寫並啟動。
+              {projects.length === 0
+                ? "尚未建立專案，請於右側設定模型、來源與規則後儲存或直接啟動。"
+                : "找不到符合條件的專案"}
             </div>
           )}
         </div>
       </div>
 
-      {/* Middle: Project config */}
-      <div className="col-span-5 flex flex-col gap-4 overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+      {/* Middle: Project config + Model Inspector + Preflight */}
+      <div className="col-span-5 flex flex-col gap-3.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <h2 className="text-base font-bold text-slate-900">
             {isCreating || !selectedProject ? "建立新專案" : `編輯專案：${selectedProject.name}`}
           </h2>
           <div className="flex gap-2">
             <button
+              onClick={handlePreflight}
+              disabled={runningPreflight}
+              className="flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {runningPreflight ? "健檢中..." : "一鍵預檢"}
+            </button>
+            <button
               onClick={handleSave}
               disabled={saving}
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
-              <Save className="h-3.5 w-3.5" /> {saving ? "儲存中..." : "儲存設定"}
+              <Save className="h-3.5 w-3.5" /> {saving ? "儲存中..." : "儲存"}
             </button>
             <button
               onClick={handleStart}
@@ -275,6 +410,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           </div>
         </div>
 
+        {noticeMsg && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+            ✓ {noticeMsg}
+          </div>
+        )}
         {errorMsg && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
             {errorMsg}
@@ -283,7 +423,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
 
         <div className="space-y-3.5 text-sm">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">專案名稱</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-700">專案名稱</label>
             <input
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
@@ -291,38 +431,219 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             />
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Ultralytics YOLO 模型路徑 (.pt)
-            </label>
-            <input
-              value={form.model_path}
-              onChange={(e) => setForm({ ...form, model_path: e.target.value })}
-              placeholder="例如 C:\Users\a0905\yolo11m.pt"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
-            />
+          {/* Model Picker & Inspector */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Package className="h-3.5 w-3.5 text-indigo-600" /> YOLO 模型選擇 (.pt)
+              </label>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPickerState({
+                      open: true,
+                      mode: "model",
+                      title: "瀏覽並選擇本機 YOLO 模型 (.pt)",
+                      initialPath: form.model_path,
+                      target: "model",
+                    })
+                  }
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  瀏覽 .pt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInspectModel(true)}
+                  disabled={inspectingModel}
+                  className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                >
+                  {inspectingModel ? "讀取中..." : "檢查模型類別"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              <select
+                value={
+                  [...localModels.map((m) => m.path), ...presetModels.map((m) => m.name)].includes(
+                    form.model_path
+                  )
+                    ? form.model_path
+                    : "__custom__"
+                }
+                onChange={(e) => {
+                  if (e.target.value !== "__custom__") {
+                    setForm({ ...form, model_path: e.target.value });
+                    setModelInfo(null);
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+              >
+                {localModels.length > 0 && (
+                  <optgroup label="本機偵測到的模型 (.pt)">
+                    {localModels.map((m) => (
+                      <option key={m.path} value={m.path}>
+                        {m.name} ({m.path})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Ultralytics 官方預訓練模型">
+                  {presetModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name} — {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <option value="__custom__">自訂路徑（下方手動輸入）</option>
+              </select>
+
+              <input
+                value={form.model_path}
+                onChange={(e) => {
+                  setForm({ ...form, model_path: e.target.value });
+                  setModelInfo(null);
+                }}
+                placeholder="例如 yolo11n.pt 或 C:\path\to\best.pt"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            {modelInfo && modelInfo.loaded && (
+              <div className="mt-2 rounded-lg border border-indigo-200 bg-white p-2 text-[11px]">
+                <div className="mb-1 flex items-center justify-between font-semibold text-indigo-700">
+                  <span>
+                    已載入 · {modelInfo.task} · {modelInfo.class_count} 個類別
+                  </span>
+                  {modelInfo.size_mb && <span className="font-mono">{modelInfo.size_mb} MB</span>}
+                </div>
+                <div className="flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+                  {modelInfo.classes.slice(0, 30).map((c) => (
+                    <span
+                      key={c.id}
+                      className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                    >
+                      {c.id}:{c.name}
+                    </span>
+                  ))}
+                  {modelInfo.classes.length > 30 && (
+                    <span className="text-[10px] text-slate-400">
+                      ...等共 {modelInfo.classes.length} 類
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">輸入來源類型</label>
-              <select
-                value={form.source_type}
-                onChange={(e) =>
-                  setForm({ ...form, source_type: e.target.value as Project["source_type"] })
-                }
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
-              >
-                <option value="folder">批次影片資料夾</option>
-                <option value="video">單一影片檔案</option>
-                <option value="webcam">本機 Webcam</option>
-                <option value="rtsp">RTSP 攝影機串流</option>
-              </select>
+          {/* Source Type Cards + Upload + Browser */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <label className="mb-2 block text-xs font-semibold text-slate-700">輸入影像來源</label>
+            <div className="mb-2.5 grid grid-cols-4 gap-1.5 text-[11px]">
+              {[
+                { id: "folder", label: "資料夾批次", icon: <FolderOpen className="h-3.5 w-3.5" /> },
+                { id: "video", label: "單一影片", icon: <Video className="h-3.5 w-3.5" /> },
+                { id: "webcam", label: "Webcam", icon: <Camera className="h-3.5 w-3.5" /> },
+                { id: "rtsp", label: "RTSP 串流", icon: <Video className="h-3.5 w-3.5" /> },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    setForm({
+                      ...form,
+                      source_type: st.id as Project["source_type"],
+                      source_uri: st.id === "webcam" && !form.source_uri ? "0" : form.source_uri,
+                    });
+                    setPreflight(null);
+                  }}
+                  className={`flex items-center justify-center gap-1 rounded-lg border py-1.5 font-semibold transition ${
+                    form.source_type === st.id
+                      ? "border-blue-500 bg-blue-50 text-blue-700 shadow-xs"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {st.icon} {st.label}
+                </button>
+              ))}
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">偵測信心門檻</label>
+
+            <div className="flex gap-2">
               <input
-                type="number"
+                value={form.source_uri}
+                onChange={(e) => {
+                  setForm({ ...form, source_uri: e.target.value });
+                  setPreflight(null);
+                }}
+                placeholder={
+                  form.source_type === "webcam"
+                    ? "0"
+                    : form.source_type === "rtsp"
+                    ? "rtsp://user:pass@192.168.1.100:554/stream"
+                    : "點擊右側「瀏覽」或直接拖曳影片檔至下方"
+                }
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+              />
+              {(form.source_type === "folder" || form.source_type === "video") && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPickerState({
+                      open: true,
+                      mode: form.source_type === "folder" ? "dir" : "video",
+                      title:
+                        form.source_type === "folder"
+                          ? "瀏覽並選擇影片資料夾"
+                          : "瀏覽並選擇單一影片檔案",
+                      initialPath: form.source_uri,
+                      target: "source",
+                    })
+                  }
+                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" /> 瀏覽
+                </button>
+              )}
+            </div>
+
+            {(form.source_type === "folder" || form.source_type === "video") && (
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleUploadVideos(e.dataTransfer.files);
+                }}
+                className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-2 text-[11px] text-slate-600 transition hover:border-blue-400 hover:bg-blue-50/40"
+              >
+                <Upload className="h-3.5 w-3.5 text-blue-500" />
+                <span>
+                  {uploadingSource
+                    ? "正在上傳影片至伺服器..."
+                    : "或直接點擊／拖曳多部影片上傳至此自動建立測試來源"}
+                </span>
+                <input
+                  type="file"
+                  accept="video/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    handleUploadVideos(e.target.files);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-600">
+                偵測信心門檻 ({form.conf_threshold})
+              </label>
+              <input
+                type="range"
                 step="0.05"
                 min="0.05"
                 max="0.95"
@@ -330,7 +651,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 onChange={(e) =>
                   setForm({ ...form, conf_threshold: parseFloat(e.target.value) || 0.25 })
                 }
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
+                className="w-full accent-blue-600"
               />
             </div>
             <div>
@@ -338,91 +659,73 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
               <select
                 value={form.tracker}
                 onChange={(e) => setForm({ ...form, tracker: e.target.value })}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
               >
-                <option value="bytetrack.yaml">ByteTrack</option>
-                <option value="botsort.yaml">BoT-SORT</option>
-                <option value="none">不追蹤 (僅偵測)</option>
+                <option value="bytetrack.yaml">ByteTrack (推薦・穩定快速)</option>
+                <option value="botsort.yaml">BoT-SORT (抗遮擋較佳)</option>
+                <option value="none">不追蹤 (僅偵測框)</option>
               </select>
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              {form.source_type === "folder"
-                ? "影片資料夾路徑"
-                : form.source_type === "video"
-                ? "影片檔案路徑"
-                : form.source_type === "webcam"
-                ? "攝影機索引 (例如 0)"
-                : "RTSP 串流 URL"}
-            </label>
-            <div className="flex gap-2">
-              <input
-                value={form.source_uri}
-                onChange={(e) => setForm({ ...form, source_uri: e.target.value })}
-                placeholder={
-                  form.source_type === "webcam"
-                    ? "0"
-                    : form.source_type === "rtsp"
-                    ? "rtsp://user:pass@192.168.1.100:554/stream"
-                    : "C:\\videos\\test_batch"
-                }
-                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
-              />
-              {(form.source_type === "folder" || form.source_type === "video") && (
-                <button
-                  type="button"
-                  onClick={handleInspectPath}
-                  className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-3 text-xs font-medium text-slate-700 hover:bg-slate-200"
-                >
-                  {form.source_type === "folder" ? (
-                    <FolderOpen className="h-3.5 w-3.5" />
-                  ) : (
-                    <Video className="h-3.5 w-3.5" />
-                  )}
-                  檢查路徑
-                </button>
-              )}
-              {form.source_type === "webcam" && (
-                <span className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-500">
-                  <Camera className="h-3.5 w-3.5" /> 即時
+          {/* Preflight Check Results + Source Frame Preview */}
+          {preflight && (
+            <div
+              className={`rounded-xl border p-3 ${
+                preflight.ready
+                  ? "border-emerald-200 bg-emerald-50/50"
+                  : "border-rose-200 bg-rose-50/50"
+              }`}
+            >
+              <div className="mb-2 flex items-center justify-between text-xs font-bold">
+                <span className={preflight.ready ? "text-emerald-800" : "text-rose-800"}>
+                  {preflight.ready ? "✓ 環境預檢通過，可立即啟動" : "✗ 預檢發現問題，請先修正"}
                 </span>
-              )}
-            </div>
-            {pathInfo && <p className="mt-1 text-xs font-medium text-blue-600">{pathInfo}</p>}
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700">
-                已定義 ROI / 越線區域 ({rois.length})
-              </span>
-              <span className="text-[11px] text-slate-500">可在「即時辨識除錯室」畫布上直接滑鼠繪製</span>
-            </div>
-            {rois.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                尚未設定 ROI，進入即時辨識室後可隨時在畫面上拉框或畫線。
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {rois.map((r) => (
-                  <span
-                    key={r.id}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
-                  >
-                    {r.name} ({r.type})
-                    <button
-                      onClick={() => setRois(rois.filter((x) => x.id !== r.id))}
-                      className="text-slate-400 hover:text-rose-600"
-                    >
-                      ×
-                    </button>
+                {preflight.source_meta.video_count > 0 && (
+                  <span className="font-mono text-[11px] text-slate-600">
+                    共 {preflight.source_meta.video_count} 部來源
                   </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                {preflight.checks.map((ck) => (
+                  <div
+                    key={ck.id}
+                    className="flex items-start gap-2 rounded-lg border border-white/80 bg-white px-2.5 py-1.5"
+                  >
+                    {ck.status === "ok" ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    ) : ck.status === "warn" ? (
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                    ) : (
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    )}
+                    <div>
+                      <span className="font-semibold text-slate-800">{ck.label}：</span>
+                      <span className="text-slate-600">{ck.detail}</span>
+                    </div>
+                  </div>
                 ))}
               </div>
-            )}
-          </div>
+
+              {preflight.source_meta.preview_jpeg_b64 && (
+                <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-900 p-1.5">
+                  <div className="mb-1 flex justify-between px-1 text-[10px] text-slate-300">
+                    <span>來源首幀預覽：{preflight.source_meta.sample_files?.[0]}</span>
+                    <span>
+                      {preflight.source_meta.width}×{preflight.source_meta.height}
+                    </span>
+                  </div>
+                  <img
+                    src={`data:image/jpeg;base64,${preflight.source_meta.preview_jpeg_b64}`}
+                    alt="Source Preview"
+                    className="mx-auto max-h-36 rounded object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -531,6 +834,24 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           })}
         </div>
       </div>
+
+      {/* File/Folder Picker Modal */}
+      <PathPickerModal
+        open={pickerState.open}
+        mode={pickerState.mode}
+        title={pickerState.title}
+        initialPath={pickerState.initialPath}
+        onSelect={(selectedPath) => {
+          if (pickerState.target === "model") {
+            setForm((prev) => ({ ...prev, model_path: selectedPath }));
+            setModelInfo(null);
+          } else {
+            setForm((prev) => ({ ...prev, source_uri: selectedPath }));
+          }
+          setPreflight(null);
+        }}
+        onClose={() => setPickerState((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

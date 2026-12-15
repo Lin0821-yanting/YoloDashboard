@@ -150,7 +150,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.3.0"
+        assert client.get("/api/health").json()["version"] == "0.4.0"
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project
@@ -403,4 +403,78 @@ def test_quick_video_stream_and_ws(isolated_env, monkeypatch):
         dl_res = client.get(f"/api/image/video/{sid}/download")
         assert dl_res.status_code == 200
         assert len(dl_res.content) > 500
+
+
+def test_project_utils_browse_preflight_and_duplicate(isolated_env, monkeypatch):
+    video_dir = isolated_env / "src_videos"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "v1.mp4", num_frames=6, fps=10.0)
+
+    monkeypatch.setattr(app_config, "UPLOADS_DIR", isolated_env / "uploads")
+    monkeypatch.setattr(
+        inference_engine,
+        "inspect_model",
+        lambda path, load_if_missing=False: {
+            "model_path": path,
+            "resolved_path": path,
+            "exists_local": True,
+            "is_preset": True,
+            "size_mb": 5.2,
+            "loaded": True,
+            "task": "detect",
+            "class_count": 2,
+            "classes": [{"id": 0, "name": "person"}, {"id": 1, "name": "car"}],
+        },
+    )
+
+    with TestClient(app) as client:
+        browse = client.get(f"/api/projects/utils/browse?path={video_dir}&mode=video").json()
+        assert len(browse["files"]) == 1
+        assert browse["files"][0]["name"] == "v1.mp4"
+
+        models = client.get("/api/projects/utils/models").json()
+        assert len(models["preset_models"]) >= 4
+
+        pre_ok = client.post(
+            "/api/projects/utils/preflight",
+            json={
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rois": [],
+                "rules": [{"rule_id": "builtin.threshold_filter", "enabled": True, "params": {"target_classes": "person"}}],
+                "load_model": True,
+            },
+        ).json()
+        assert pre_ok["ready"] is True
+        assert pre_ok["source_meta"]["video_count"] == 1
+        assert pre_ok["source_meta"]["preview_jpeg_b64"]
+
+        # Preflight warns when rule targets class missing from model
+        pre_warn = client.post(
+            "/api/projects/utils/preflight",
+            json={
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rois": [],
+                "rules": [{"rule_id": "builtin.roi_zone", "enabled": True, "params": {"roi_name": "zone_a", "target_classes": "helmet"}}],
+                "load_model": True,
+            },
+        ).json()
+        assert pre_warn["ready"] is True
+        assert any(c["status"] == "warn" for c in pre_warn["checks"])
+
+        created = client.post(
+            "/api/projects",
+            json={
+                "name": "Original Proj",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+            },
+        ).json()["project"]
+        dup = client.post(f"/api/projects/{created['id']}/duplicate").json()["project"]
+        assert "複製" in dup["name"]
+        assert dup["id"] != created["id"]
 

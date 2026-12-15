@@ -299,3 +299,55 @@ export interface QuickVideoSummary {
   video_ready: boolean;
   frames: QuickVideoFrameRecord[];
 }
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  kind?: "model" | "video";
+  size_mb?: number;
+}
+
+export interface BrowseResponse {
+  current_path: string;
+  parent_path: string | null;
+  shortcuts: { label: string; path: string }[];
+  dirs: BrowseEntry[];
+  files: BrowseEntry[];
+  video_count_here: number;
+}
+
+export interface ModelInspectInfo {
+  model_path: string;
+  resolved_path: string;
+  exists_local: boolean;
+  is_preset: boolean;
+  size_mb: number | null;
+  loaded: boolean;
+  task: string;
+  class_count: number;
+  classes: { id: number; name: string }[];
+}
+
+export interface PreflightCheckItem {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error";
+  detail: string;
+}
+
+export interface PreflightResponse {
+  ready: boolean;
+  checks: PreflightCheckItem[];
+  model_meta: ModelInspectInfo;
+  source_meta: {
+    video_count: number;
+    sample_files: string[];
+    opened?: boolean;
+    fps?: number;
+    width?: number;
+    height?: number;
+    total_frames?: number;
+    duration_sec?: number | null;
+    preview_jpeg_b64?: string;
+  };
+}

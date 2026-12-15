@@ -1,9 +1,10 @@
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from app.config import BASE_DIR
 from app.rules.base import Detection
 
 
@@ -14,8 +15,19 @@ class YoloInferenceEngine:
         self._lock = threading.Lock()
         self._models: Dict[str, object] = {}
 
+    @staticmethod
+    def resolve_path(model_path: str) -> str:
+        raw = model_path.strip()
+        p = Path(raw)
+        if p.exists():
+            return str(p)
+        for candidate in (BASE_DIR / raw, BASE_DIR / "backend" / raw, Path.home() / raw):
+            if candidate.exists():
+                return str(candidate)
+        return raw
+
     def get_model(self, model_path: str):
-        path = str(Path(model_path))
+        path = self.resolve_path(model_path)
         with self._lock:
             if path not in self._models:
                 from ultralytics import YOLO
@@ -24,6 +36,43 @@ class YoloInferenceEngine:
                     raise FileNotFoundError(f"Model file not found: {path}")
                 self._models[path] = YOLO(path)
             return self._models[path]
+
+    def inspect_model(self, model_path: str, load_if_missing: bool = False) -> Dict[str, Any]:
+        resolved = self.resolve_path(model_path)
+        p = Path(resolved)
+        exists_local = p.exists() and p.is_file()
+        is_preset = model_path.strip().lower().endswith(".pt") and "/" not in model_path and "\\" not in model_path
+        size_mb = round(p.stat().st_size / (1024 * 1024), 2) if exists_local else None
+
+        info: Dict[str, Any] = {
+            "model_path": model_path,
+            "resolved_path": resolved,
+            "exists_local": exists_local,
+            "is_preset": is_preset,
+            "size_mb": size_mb,
+            "loaded": False,
+            "task": "segment" if "-seg" in model_path.lower() else "detect",
+            "class_count": 0,
+            "classes": [],
+        }
+
+        if not exists_local and not (is_preset and load_if_missing):
+            return info
+
+        model = self.get_model(resolved)
+        names = getattr(model, "names", {}) or {}
+        if isinstance(names, dict):
+            classes = [{"id": int(k), "name": str(v)} for k, v in sorted(names.items(), key=lambda x: int(x[0]))]
+        elif isinstance(names, (list, tuple)):
+            classes = [{"id": idx, "name": str(v)} for idx, v in enumerate(names)]
+        else:
+            classes = []
+
+        info["loaded"] = True
+        info["task"] = str(getattr(model, "task", info["task"]))
+        info["class_count"] = len(classes)
+        info["classes"] = classes
+        return info
 
     def reset_tracker(self, model_path: str) -> None:
         """Reset Ultralytics predictor/tracker state between videos in a batch."""

@@ -1,6 +1,9 @@
 import {
+  BrowseResponse,
   ImageModelsResponse,
   ImagePredictResponse,
+  ModelInspectInfo,
+  PreflightResponse,
   Project,
   QuickVideoSummary,
   RuleMeta,
@@ -66,10 +69,53 @@ export const api = {
     }),
   deleteProject: (id: string) =>
     apiFetch<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  duplicateProject: (id: string) =>
+    apiFetch<{ project: Project }>(`/api/projects/${id}/duplicate`, { method: "POST" }),
   inspectPath: (path: string) =>
     apiFetch<{ exists: boolean; is_file: boolean; is_dir: boolean; video_count: number; sample_files?: string[] }>(
       `/api/projects/utils/inspect-path?path=${encodeURIComponent(path)}`
     ),
+  browsePath: (path = "", mode: "all" | "dir" | "video" | "model" = "all") =>
+    apiFetch<BrowseResponse>(
+      `/api/projects/utils/browse?path=${encodeURIComponent(path)}&mode=${mode}`
+    ),
+  getProjectModels: () =>
+    apiFetch<{
+      local_models: { name: string; path: string }[];
+      preset_models: { name: string; label: string; task: string }[];
+    }>("/api/projects/utils/models"),
+  inspectModel: (model_path: string, load_if_missing = false) =>
+    apiFetch<ModelInspectInfo>("/api/projects/utils/inspect-model", {
+      method: "POST",
+      body: JSON.stringify({ model_path, load_if_missing }),
+    }),
+  uploadProjectSource: async (files: FileList | File[]) => {
+    const fd = new FormData();
+    Array.from(files).forEach((f) => fd.append("files", f));
+    const res = await fetch("/api/projects/utils/upload-source", { method: "POST", body: fd });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    return res.json() as Promise<{
+      source_type: "folder" | "video";
+      source_uri: string;
+      file_count: number;
+      files: string[];
+    }>;
+  },
+  preflightProject: (payload: {
+    model_path: string;
+    source_type: string;
+    source_uri: string;
+    rois: unknown[];
+    rules: unknown[];
+    load_model?: boolean;
+  }) =>
+    apiFetch<PreflightResponse>("/api/projects/utils/preflight", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listRules: () =>
     apiFetch<{ rules: RuleMeta[]; errors: { file: string; error: string }[]; rules_dir: string }>(

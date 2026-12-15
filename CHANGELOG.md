@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.4.0] - 2026-12-15
+### Added
+- **本機檔案與資料夾視覺化瀏覽器（`PathPickerModal` + `/api/projects/utils/browse`）**：免手動複製貼上 Windows 路徑，支援快速切換工作區／桌面／磁碟機瀏覽 `.pt` 模型、單一影片與影片資料夾。
+- **拖曳上傳影片來源（`/api/projects/utils/upload-source`）**：於專案來源設定區直接拖放多部影片即可自動建置批次來源。
+- **YOLO 模型類別檢查器（`/api/projects/utils/inspect-model`）**：自動探索本機 `.pt` 權重與官方預訓練模型，並列出模型輸出的全部類別名稱與 ID。
+- **4 項開跑前環境預檢（`/api/projects/utils/preflight`）**：啟動前一次驗證模型權重、影片/串流解碼與首幀預覽、ROI 名稱與目標類別相容性、自訂規則狀態。
+- **專案搜尋與一鍵複製（`/api/projects/{id}/duplicate`）**：快速管理多組測試專案設定。
+
+---
+
 ## [v0.3.0] - 2026-12-14
 ### Added
 - **影片上傳即時預覽**：上傳影片後立即於左側卡片與中央主畫面顯示完整預覽播放器與解析度／時長資訊。
