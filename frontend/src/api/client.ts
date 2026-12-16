@@ -1,6 +1,8 @@
 import {
   BrowseResponse,
+  CompareRunsResult,
   DeviceInfo,
+  GroundTruthEvent,
   ImageModelsResponse,
   ImagePredictResponse,
   ModelInspectInfo,
@@ -8,7 +10,10 @@ import {
   Project,
   QuickVideoSummary,
   RuleMeta,
+  RunEvaluationResult,
   RunRecord,
+  StrideBenchmarkResult,
+  SweepResult,
   VideoEvent,
   VideoPlaybackData,
   VideoRecord,
@@ -171,10 +176,49 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  recomputeRun: (runId: string) =>
+  recomputeRun: (
+    runId: string,
+    payload?: { rule_id?: string; params?: Record<string, unknown>; sync_project?: boolean }
+  ) =>
     apiFetch<{ run: RunRecord; total_alerts: number }>(`/api/runs/${runId}/recompute`, {
       method: "POST",
+      body: payload ? JSON.stringify(payload) : undefined,
     }),
+
+  listGroundTruth: (videoId: string) =>
+    apiFetch<{ ground_truth: GroundTruthEvent[] }>(`/api/videos/${videoId}/ground-truth`),
+  addGroundTruth: (
+    videoId: string,
+    payload: {
+      label?: string;
+      start_sec: number;
+      end_sec: number;
+      start_frame?: number;
+      end_frame?: number;
+      note?: string;
+    }
+  ) =>
+    apiFetch<{ ground_truth: GroundTruthEvent }>(`/api/videos/${videoId}/ground-truth`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteGroundTruth: (gtId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/ground-truth/${gtId}`, { method: "DELETE" }),
+
+  evaluateRun: (runId: string) =>
+    apiFetch<RunEvaluationResult>(`/api/runs/${runId}/evaluate`, { method: "POST" }),
+  sweepRun: (runId: string, payload?: { rule_id?: string; param_grid?: Record<string, unknown[]> }) =>
+    apiFetch<SweepResult>(`/api/runs/${runId}/sweep`, {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+  compareRuns: (run_id_a: string, run_id_b: string) =>
+    apiFetch<CompareRunsResult>("/api/runs/compare", {
+      method: "POST",
+      body: JSON.stringify({ run_id_a, run_id_b }),
+    }),
+  benchmarkRun: (runId: string) =>
+    apiFetch<StrideBenchmarkResult>(`/api/runs/${runId}/benchmark`),
 
   listRunVideos: (runId: string, onlyAlerts = false) =>
     apiFetch<{ videos: VideoRecord[] }>(
@@ -188,6 +232,7 @@ export const api = {
   videoFrameUrl: (videoId: string, frameIdx: number) =>
     `/api/videos/${videoId}/frame/${Math.max(0, Math.floor(frameIdx))}`,
   videoThumbnailUrl: (videoId: string) => `/api/videos/${videoId}/thumbnail`,
+  exportAnnotatedVideoUrl: (videoId: string) => `/api/videos/${videoId}/export-annotated`,
   exportRunCsvUrl: (runId: string) => `/api/runs/${runId}/export-csv`,
 
   getImageModels: () => apiFetch<ImageModelsResponse>("/api/image/models"),

@@ -11,13 +11,22 @@ import { DeviceInfo, Project } from "./types";
 type TabId = "image" | "projects" | "live" | "results";
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>("image");
+  const initialSearch = new URLSearchParams(window.location.search);
+  const initTab = (initialSearch.get("tab") as TabId) || "image";
+  const initRun = initialSearch.get("run");
+  const initVideo = initialSearch.get("video");
+  const initTimeRaw = initialSearch.get("t");
+  const initTimeSec = initTimeRaw ? Number(initTimeRaw) : null;
+
+  const [tab, setTab] = useState<TabId>(
+    ["image", "projects", "live", "results"].includes(initTab) ? initTab : "image"
+  );
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
-  const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.5.0");
+  const [activeRunId, setActiveRunId] = useState<string | null>(initRun);
+  const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(initRun);
+  const [reviewVideoId, setReviewVideoId] = useState<string | null>(initVideo);
+  const [appVersion, setAppVersion] = useState("0.6.0");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
 
   const refreshProjects = useCallback(async () => {
@@ -153,6 +162,7 @@ export default function App() {
               selectedRunId={selectedBatchRunId}
               onSelectRunId={setSelectedBatchRunId}
               initialVideoId={reviewVideoId}
+              initialTimeSec={Number.isFinite(initTimeSec) ? initTimeSec : null}
             />
           )}
         </ErrorBoundary>

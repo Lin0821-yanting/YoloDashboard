@@ -136,6 +136,19 @@ export interface RunRecord {
   started_at: string;
   finished_at?: string | null;
   summary: Record<string, unknown>;
+  config_snapshot?: {
+    project_id?: string;
+    name?: string;
+    model_path?: string;
+    source_type?: string;
+    source_uri?: string;
+    rois?: RoiItem[];
+    rules?: ProjectRuleConfig[];
+    conf_threshold?: number;
+    tracker?: string;
+    imgsz?: number;
+    frame_stride?: number;
+  };
 }
 
 export interface VideoRecord {
@@ -337,6 +350,109 @@ export interface ModelInspectInfo {
   task: string;
   class_count: number;
   classes: { id: number; name: string }[];
+}
+
+export interface GroundTruthEvent {
+  id: string;
+  video_id: string;
+  label: string;
+  start_sec: number;
+  end_sec: number;
+  start_frame: number;
+  end_frame: number;
+  note: string;
+  created_at: string;
+}
+
+export interface RunEvaluationResult {
+  run_id: string;
+  video_count: number;
+  annotated_video_count: number;
+  pred_count: number;
+  gt_count: number;
+  tp: number;
+  fp: number;
+  fn: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  iou_threshold: number;
+  tolerance_sec: number;
+  tp_pred_ids: string[];
+  fp_pred_ids: string[];
+  fn_gt_ids: string[];
+  per_video: {
+    video_id: string;
+    filename: string;
+    pred_count: number;
+    gt_count: number;
+    tp: number;
+    fp: number;
+    fn: number;
+    precision: number;
+    recall: number;
+    f1: number;
+  }[];
+}
+
+export interface SweepPoint {
+  params: Record<string, string | number | boolean>;
+  tp: number;
+  fp: number;
+  fn: number;
+  total_alerts: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  elapsed_ms: number;
+}
+
+export interface SweepResult {
+  run_id: string;
+  rule_id: string;
+  param_keys: string[];
+  combo_count: number;
+  total_frames: number;
+  gt_count: number;
+  total_sweep_ms: number;
+  avg_recompute_ms: number;
+  estimated_yolo_single_ms: number;
+  estimated_yolo_sweep_ms: number;
+  speedup_vs_yolo: number;
+  best: SweepPoint;
+  results: SweepPoint[];
+}
+
+export interface CompareRunsResult {
+  run_a: RunRecord;
+  run_b: RunRecord;
+  eval_a: RunEvaluationResult;
+  eval_b: RunEvaluationResult;
+  video_diffs: {
+    filename: string;
+    video_id_a: string | null;
+    video_id_b: string | null;
+    alerts_a: number;
+    alerts_b: number;
+    delta: number;
+    events_a: VideoEvent[];
+    events_b: VideoEvent[];
+  }[];
+}
+
+export interface StrideBenchmarkResult {
+  run_id: string;
+  imgsz: number;
+  total_frames: number;
+  rows: {
+    frame_stride: number;
+    yolo_calls: number;
+    estimated_total_ms: number;
+    estimated_fps: number;
+    recompute_ms: number;
+    total_alerts: number;
+    recall: number;
+  }[];
 }
 
 export interface PreflightCheckItem {

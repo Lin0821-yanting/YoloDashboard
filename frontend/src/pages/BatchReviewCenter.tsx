@@ -1,26 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  CheckCircle2,
+  ArrowRightLeft,
+  BookmarkCheck,
   ChevronDown,
   ChevronUp,
   Download,
   Eye,
-  FastForward,
-  Filter,
+  Flag,
   LayoutGrid,
   Pause,
   Play,
   RefreshCw,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   SplitSquareHorizontal,
+  Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
 import { CanvasOverlay } from "../components/CanvasOverlay";
+import { EvalSweepModal } from "../components/EvalSweepModal";
+import { MultiGridWall } from "../components/MultiGridWall";
+import { RunCompareModal } from "../components/RunCompareModal";
 import {
+  GroundTruthEvent,
   PlaybackFrame,
+  RunEvaluationResult,
   RunRecord,
   VideoEvent,
   VideoPlaybackData,
@@ -31,6 +37,7 @@ interface BatchReviewCenterProps {
   selectedRunId: string | null;
   onSelectRunId: (id: string) => void;
   initialVideoId: string | null;
+  initialTimeSec?: number | null;
 }
 
 const PRE_ROLL_SEC = 0.5;
@@ -39,6 +46,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   selectedRunId,
   onSelectRunId,
   initialVideoId,
+  initialTimeSec = null,
 }) => {
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [videos, setVideos] = useState<VideoRecord[]>([]);
@@ -51,6 +59,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const [bannerMsg, setBannerMsg] = useState("");
   const [videoLoadError, setVideoLoadError] = useState("");
   const [compatMode, setCompatMode] = useState(false);
+
+  // WBS-B1 / A2 / B2 / B3 states
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [gtEvents, setGtEvents] = useState<GroundTruthEvent[]>([]);
+  const [gtMarkStart, setGtMarkStart] = useState<number | null>(null);
+  const [evaluation, setEvaluation] = useState<RunEvaluationResult | null>(null);
+  const [sweepModalOpen, setSweepModalOpen] = useState(false);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
 
   const [playback, setPlayback] = useState<VideoPlaybackData | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -150,6 +166,9 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           if (data.total_frames > 0 && data.fps > 0) {
             setDuration((prev) => (prev > 0 ? prev : data.total_frames / data.fps));
           }
+          if (initialTimeSec != null && initialTimeSec > 0 && currentVideoId === initialVideoId) {
+            setCurrentTime(initialTimeSec);
+          }
         }
       })
       .catch((e) => {
@@ -158,10 +177,37 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
         }
       });
 
+    api
+      .listGroundTruth(currentVideoId)
+      .then((r) => {
+        if (!cancelled) setGtEvents(r.ground_truth);
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
-  }, [currentVideoId]);
+  }, [currentVideoId, initialTimeSec, initialVideoId]);
+
+  useEffect(() => {
+    if (!selectedRunId) return;
+    api
+      .evaluateRun(selectedRunId)
+      .then((ev) => setEvaluation(ev))
+      .catch(() => setEvaluation(null));
+  }, [selectedRunId]);
+
+  // WBS-B5: Keep browser URL synced cleanly for deep-linking to run/video/time
+  useEffect(() => {
+    if (!selectedRunId) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", "results");
+    params.set("run", selectedRunId);
+    if (currentVideoId) params.set("video", currentVideoId);
+    if (currentTime > 0.5) params.set("t", currentTime.toFixed(1));
+    else params.delete("t");
+    window.history.replaceState(null, "", `?${params.toString()}`);
+  }, [selectedRunId, currentVideoId, Math.floor(currentTime)]);
 
   const sortedEvents: VideoEvent[] = useMemo(() => {
     const raw = playback?.events || [];
@@ -488,6 +534,32 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       } else if (e.key.toLowerCase() === "p") {
         e.preventDefault();
         jumpEvent(-1);
+      } else if (annotateMode && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setGtMarkStart(currentTime);
+        setEventJumpTip(`已設標註起點 ${currentTime.toFixed(1)}s，請按 [O] 設終點`);
+      } else if (annotateMode && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        if (currentVideoId && gtMarkStart !== null) {
+          const fps = playback?.fps || 30;
+          const s = Math.min(gtMarkStart, currentTime);
+          const end = Math.max(gtMarkStart, currentTime);
+          api
+            .addGroundTruth(currentVideoId, {
+              start_sec: Number(s.toFixed(2)),
+              end_sec: Number(Math.max(s + 0.5, end).toFixed(2)),
+              start_frame: Math.round(s * fps),
+              end_frame: Math.round(Math.max(s + 0.5, end) * fps),
+            })
+            .then(async () => {
+              const r = await api.listGroundTruth(currentVideoId);
+              setGtEvents(r.ground_truth);
+              setGtMarkStart(null);
+              setEventJumpTip("已儲存真實事件區間 (GT)");
+              if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+            })
+            .catch(() => {});
+        }
       } else if (e.key === " ") {
         e.preventDefault();
         togglePlay();
@@ -495,20 +567,75 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewMode, switchVideo, jumpEvent, seekTo, togglePlay, currentTime, playback]);
+  }, [
+    viewMode,
+    switchVideo,
+    jumpEvent,
+    seekTo,
+    togglePlay,
+    currentTime,
+    playback,
+    annotateMode,
+    gtMarkStart,
+    currentVideoId,
+    selectedRunId,
+  ]);
 
-  const handleRecompute = async () => {
+  const handleMarkGtBoundary = async (kind: "in" | "out") => {
+    if (!currentVideoId) return;
+    if (kind === "in") {
+      setGtMarkStart(currentTime);
+      setEventJumpTip(`已設起點 ${currentTime.toFixed(1)}s，移動時間軸後點「設終點 [O]」`);
+      return;
+    }
+    const startSec = gtMarkStart ?? Math.max(0, currentTime - 2.0);
+    const s = Math.min(startSec, currentTime);
+    const e = Math.max(s + 0.5, Math.max(startSec, currentTime));
+    const fps = playback?.fps || 30;
+    await api.addGroundTruth(currentVideoId, {
+      start_sec: Number(s.toFixed(2)),
+      end_sec: Number(e.toFixed(2)),
+      start_frame: Math.round(s * fps),
+      end_frame: Math.round(e * fps),
+    });
+    const r = await api.listGroundTruth(currentVideoId);
+    setGtEvents(r.ground_truth);
+    setGtMarkStart(null);
+    setEventJumpTip("已新增真實標註 (GT)");
+    if (selectedRunId) {
+      setEvaluation(await api.evaluateRun(selectedRunId));
+    }
+  };
+
+  const handleEvaluate = async () => {
+    if (!selectedRunId) return;
+    const ev = await api.evaluateRun(selectedRunId);
+    setEvaluation(ev);
+    setBannerMsg(
+      `評估完成：Precision ${(ev.precision * 100).toFixed(1)}% · Recall ${(ev.recall * 100).toFixed(
+        1
+      )}% · F1 ${(ev.f1 * 100).toFixed(1)}%（TP=${ev.tp}, FP=${ev.fp}, FN=${ev.fn}）`
+    );
+  };
+
+  const handleRecompute = async (override?: { ruleId: string; params: Record<string, unknown> }) => {
     if (!selectedRunId) return;
     setRecomputing(true);
     setBannerMsg("");
     try {
-      const res = await api.recomputeRun(selectedRunId);
+      const res = await api.recomputeRun(
+        selectedRunId,
+        override
+          ? { rule_id: override.ruleId, params: override.params, sync_project: true }
+          : undefined
+      );
       setBannerMsg(`已免重跑 YOLO 完成邏輯重算！最新異常事件總數：${res.total_alerts}`);
       await loadVideos(selectedRunId, onlyAlerts);
       if (currentVideoId) {
         const pb = await api.getVideoPlayback(currentVideoId);
         setPlayback(pb);
       }
+      setEvaluation(await api.evaluateRun(selectedRunId));
     } catch (e) {
       setBannerMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -553,51 +680,78 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           <span className="rounded-full bg-zinc-100/90 px-3 py-1 font-mono text-[11px] font-medium tabular-nums text-zinc-600">
             {stats.totalVideos} 部 · {stats.alertVideos} 異常 · {stats.totalAlerts} 事件
           </span>
+
+          {evaluation && evaluation.gt_count > 0 && (
+            <span className="rounded-full border border-emerald-200 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-semibold tabular-nums text-emerald-800">
+              P {(evaluation.precision * 100).toFixed(0)}% · R {(evaluation.recall * 100).toFixed(0)}% · F1{" "}
+              {(evaluation.f1 * 100).toFixed(0)}%
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex rounded-full border border-zinc-200/80 bg-zinc-100/80 p-0.5 text-xs">
             <button
               onClick={() => setViewMode("split")}
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
                 viewMode === "split"
                   ? "bg-white text-zinc-900 shadow-xs"
                   : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
               <SplitSquareHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-              <span>檢閱播放</span>
+              <span>檢閱</span>
             </button>
             <button
               onClick={() => setViewMode("wall")}
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
                 viewMode === "wall"
                   ? "bg-white text-zinc-900 shadow-xs"
                   : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
               <LayoutGrid className="h-3.5 w-3.5 text-indigo-600" />
-              <span>總覽封面</span>
+              <span>多宮格/封面</span>
             </button>
           </div>
 
           <button
-            onClick={handleRecompute}
+            onClick={() => setSweepModalOpen(true)}
+            disabled={!selectedRunId}
+            className="flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100/70 disabled:opacity-45"
+            title="快取掃描多組參數並繪製 PR 曲線與加速倍率"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>PR 曲線調參</span>
+          </button>
+
+          <button
+            onClick={() => setCompareModalOpen(true)}
+            disabled={runs.length < 1}
+            className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-45"
+            title="並排比對兩個 Run 的設定與事件差異"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            <span>對比</span>
+          </button>
+
+          <button
+            onClick={() => handleRecompute()}
             disabled={!selectedRunId || recomputing}
-            className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-45"
+            className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-45"
             title="修改規則參數後不用重跑 YOLO，直接讀取快取秒速重新判定所有影片"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${recomputing ? "animate-spin" : ""}`} />
-            <span>{recomputing ? "快取重算中..." : "邏輯重算"}</span>
+            <span>{recomputing ? "重算中..." : "邏輯重算"}</span>
           </button>
 
           {selectedRunId && (
             <a
               href={api.exportRunCsvUrl(selectedRunId)}
-              className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50"
+              className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>匯出 CSV</span>
+              <span>CSV</span>
             </a>
           )}
         </div>
@@ -615,67 +769,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           尚無執行批次，請先到「場景與規則」建立或執行一次辨識任務。
         </div>
       ) : viewMode === "wall" ? (
-        /* Fullscreen Thumbnail Wall */
-        <div className="flex-1 overflow-y-auto pr-0.5">
-          {videos.length === 0 ? (
-            <div className="studio-panel flex h-64 items-center justify-center border-dashed text-sm text-zinc-500">
-              {onlyAlerts ? "此批次沒有異常觸發影片" : "此批次尚無影片紀錄"}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {videos.map((v) => {
-                const hasAlert = v.alert_count > 0;
-                return (
-                  <div
-                    key={v.id}
-                    onClick={() => {
-                      setCurrentVideoId(v.id);
-                      setViewMode("split");
-                    }}
-                    className="group studio-panel cursor-pointer overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-studio-hover"
-                  >
-                    <div className="relative aspect-video bg-[#0B0F17]">
-                      <img
-                        src={api.videoThumbnailUrl(v.id)}
-                        alt={v.filename}
-                        className="h-full w-full object-cover opacity-95 transition duration-300 group-hover:scale-[1.02] group-hover:opacity-100"
-                        onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = "none";
-                        }}
-                      />
-                      <div className="absolute right-2.5 top-2.5">
-                        {hasAlert ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900/80 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
-                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                            <span>異常 {v.alert_count}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900/75 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100 backdrop-blur-md">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                            <span>正常</span>
-                          </span>
-                        )}
-                      </div>
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 backdrop-blur-[1px] transition group-hover:opacity-100">
-                        <span className="flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-zinc-900 shadow-lg">
-                          <Play className="h-3.5 w-3.5 text-indigo-600" />
-                          <span>進入檢閱</span>
-                        </span>
-                      </div>
-                    </div>
-                    <div className="p-3.5">
-                      <div className="truncate text-sm font-semibold text-zinc-900">{v.filename}</div>
-                      <div className="mt-1 flex justify-between font-mono text-[11px] tabular-nums text-zinc-400">
-                        <span>{v.total_frames} 幀 · {v.fps.toFixed(1)} FPS</span>
-                        <span>{v.status}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <MultiGridWall
+          videos={videos}
+          onlyAlerts={onlyAlerts}
+          onSelectVideo={(vid) => {
+            setCurrentVideoId(vid);
+            setViewMode("split");
+          }}
+        />
       ) : (
         /* Unified Split Reviewer: Left Thumbnail Video List + Right Cinema Stage */
         <div className="grid flex-1 grid-cols-12 gap-4 overflow-hidden">
@@ -747,47 +848,119 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               </div>
             </div>
 
-            {/* Event Intervals of Active Video */}
-            <div className="studio-panel flex h-60 flex-col overflow-hidden p-3.5">
-              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-100 pb-2">
+            {/* Event & Ground Truth Annotation Panel */}
+            <div className="studio-panel flex h-64 flex-col overflow-hidden p-3.5">
+              <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
                 <h3 className="text-xs font-bold tracking-tight text-zinc-900">
-                  觸發事件區間 ({sortedEvents.length})
+                  {annotateMode ? `真實標註 (${gtEvents.length})` : `觸發區間 (${sortedEvents.length})`}
                 </h3>
-                <span className="text-[11px] text-zinc-400">點擊跳轉</span>
-              </div>
-              <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
-                {sortedEvents.map((ev, idx) => {
-                  const selected = idx === activeEventIdx;
-                  return (
-                    <div
-                      key={ev.id}
-                      onClick={() => {
-                        setActiveEventIdx(idx);
-                        seekTo(Math.max(0, ev.start_sec - PRE_ROLL_SEC));
-                      }}
-                      className={`cursor-pointer rounded-xl border p-2.5 transition ${
-                        selected
-                          ? "border-rose-300 bg-rose-50/70"
-                          : "border-zinc-200/70 bg-zinc-50/50 hover:border-rose-200 hover:bg-rose-50/40"
-                      }`}
-                    >
-                      <div className="flex justify-between font-mono font-semibold tabular-nums text-rose-600">
-                        <span>
-                          #{idx + 1} · {ev.start_sec.toFixed(1)}s ~ {ev.end_sec.toFixed(1)}s
-                        </span>
-                        <span className="text-zinc-400">
-                          #{ev.start_frame}-{ev.end_frame}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 font-semibold text-zinc-900">{ev.rule_name}</div>
-                      <div className="text-zinc-600">{ev.message}</div>
-                    </div>
-                  );
-                })}
-                {sortedEvents.length === 0 && (
-                  <p className="py-4 text-center text-zinc-400">本片未觸發任何異常事件。</p>
+                {annotateMode ? (
+                  <button
+                    onClick={handleEvaluate}
+                    className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    計算 P/R/F1
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-zinc-400">點擊跳轉</span>
                 )}
               </div>
+
+              {annotateMode ? (
+                <div className="flex flex-1 flex-col gap-2 overflow-hidden">
+                  <div className="flex gap-1.5 text-[11px]">
+                    <button
+                      onClick={() => handleMarkGtBoundary("in")}
+                      className="flex-1 rounded-full border border-zinc-200 bg-zinc-50 py-1 font-semibold text-zinc-800 hover:bg-zinc-100"
+                    >
+                      {gtMarkStart !== null ? `起點 ${gtMarkStart.toFixed(1)}s` : "設起點 [I]"}
+                    </button>
+                    <button
+                      onClick={() => handleMarkGtBoundary("out")}
+                      className="flex-1 rounded-full bg-zinc-900 py-1 font-semibold text-white hover:bg-zinc-800"
+                    >
+                      設終點儲存 [O]
+                    </button>
+                  </div>
+                  <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
+                    {gtEvents.map((g, gi) => {
+                      const isFn = evaluation?.fn_gt_ids?.includes(g.id);
+                      return (
+                        <div
+                          key={g.id}
+                          onClick={() => seekTo(Math.max(0, g.start_sec - 0.3))}
+                          className={`flex cursor-pointer items-center justify-between rounded-xl border px-2.5 py-1.5 ${
+                            isFn ? "border-amber-300 bg-amber-50/70" : "border-emerald-200 bg-emerald-50/50"
+                          }`}
+                        >
+                          <div>
+                            <div className="font-mono font-semibold text-zinc-800">
+                              GT #{gi + 1} · {g.start_sec.toFixed(1)}s ~ {g.end_sec.toFixed(1)}s
+                            </div>
+                            <div className="text-[10px] text-zinc-500">
+                              {isFn ? "FN 漏報（規則未抓到）" : "已命中 / 標註"}
+                            </div>
+                          </div>
+                          <button
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await api.deleteGroundTruth(g.id);
+                              if (currentVideoId) {
+                                setGtEvents((await api.listGroundTruth(currentVideoId)).ground_truth);
+                              }
+                              if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+                            }}
+                            className="text-zinc-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {gtEvents.length === 0 && (
+                      <p className="py-3 text-center text-zinc-400">
+                        播放到事件起終點按 [I] 與 [O] 標註真實事件。
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
+                  {sortedEvents.map((ev, idx) => {
+                    const selected = idx === activeEventIdx;
+                    const isTp = evaluation?.tp_pred_ids?.includes(ev.id);
+                    const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
+                    return (
+                      <div
+                        key={ev.id}
+                        onClick={() => {
+                          setActiveEventIdx(idx);
+                          seekTo(Math.max(0, ev.start_sec - PRE_ROLL_SEC));
+                        }}
+                        className={`cursor-pointer rounded-xl border p-2.5 transition ${
+                          selected
+                            ? "border-rose-300 bg-rose-50/70"
+                            : "border-zinc-200/70 bg-zinc-50/50 hover:border-rose-200 hover:bg-rose-50/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-mono font-semibold tabular-nums">
+                          <span className={isTp ? "text-emerald-700" : "text-rose-600"}>
+                            #{idx + 1} · {ev.start_sec.toFixed(1)}s ~ {ev.end_sec.toFixed(1)}s
+                          </span>
+                          <span className="text-[10px] text-zinc-400">
+                            {isTp ? "TP" : isFp ? "FP" : `#${ev.start_frame}-${ev.end_frame}`}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-semibold text-zinc-900">{ev.rule_name}</div>
+                        <div className="text-zinc-600">{ev.message}</div>
+                      </div>
+                    );
+                  })}
+                  {sortedEvents.length === 0 && (
+                    <p className="py-4 text-center text-zinc-400">本片未觸發任何異常事件。</p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -811,6 +984,18 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
+                  onClick={() => setAnnotateMode((v) => !v)}
+                  className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    annotateMode
+                      ? "border-emerald-300 bg-emerald-500/10 text-emerald-700"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                  title="開啟真實事件標註模式（快捷鍵 I 設起點 / O 設終點），可計算 Precision / Recall"
+                >
+                  <Flag className="h-3 w-3" />
+                  <span>{annotateMode ? "標註模式中" : "標註 GT"}</span>
+                </button>
+                <button
                   onClick={toggleHighlightMode}
                   className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                     highlightMode
@@ -822,6 +1007,16 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   <Sparkles className="h-3 w-3" />
                   <span>{highlightMode ? "僅播異常精華中" : "只看觸發片段"}</span>
                 </button>
+                {currentVideoId && (
+                  <a
+                    href={api.exportAnnotatedVideoUrl(currentVideoId)}
+                    title="匯出含偵測框、ROI 與規則疊加的 MP4 影片"
+                    className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>匯出 MP4</span>
+                  </a>
+                )}
                 <button
                   onClick={() => setShowBoxes((v) => !v)}
                   className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
@@ -961,12 +1156,27 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     sortedEvents.map((ev) => {
                       const leftPct = (ev.start_sec / duration) * 100;
                       const widthPct = Math.max(1.5, ((ev.end_sec - ev.start_sec) / duration) * 100);
+                      const isTp = evaluation?.tp_pred_ids?.includes(ev.id);
                       return (
                         <div
                           key={ev.id}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`${ev.rule_name}: ${ev.message}`}
-                          className="absolute inset-y-0 bg-rose-500/85"
+                          title={`${isTp ? "[TP] " : ""}${ev.rule_name}: ${ev.message}`}
+                          className={`absolute top-0 bottom-1 ${isTp ? "bg-emerald-500/85" : "bg-rose-500/85"}`}
+                        />
+                      );
+                    })}
+                  {duration > 0 &&
+                    gtEvents.map((g) => {
+                      const leftPct = (g.start_sec / duration) * 100;
+                      const widthPct = Math.max(1.5, ((g.end_sec - g.start_sec) / duration) * 100);
+                      const isFn = evaluation?.fn_gt_ids?.includes(g.id);
+                      return (
+                        <div
+                          key={g.id}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          title={`GT (${isFn ? "FN 漏報" : "TP 命中"}): ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s`}
+                          className={`absolute bottom-0 h-1 ${isFn ? "bg-amber-500" : "bg-emerald-700"}`}
                         />
                       );
                     })}
@@ -1029,12 +1239,40 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                 </div>
 
                 <div className="hidden items-center gap-2 font-mono text-[11px] text-zinc-400 xl:flex">
-                  <span>↑/↓ 換片 · N/P 跳事件 · ←/→ 單幀 · Space 播放</span>
+                  {evaluation && evaluation.gt_count > 0 && (
+                    <span className="flex items-center gap-1.5 text-[10px]">
+                      <BookmarkCheck className="h-3 w-3 text-emerald-600" /> 綠=TP · 紅=FP · 黃底=FN
+                    </span>
+                  )}
+                  <span>↑/↓ 換片 · N/P 事件 · I/O 標註 · Space 播放</span>
                 </div>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {sweepModalOpen && selectedRunId && (
+        <EvalSweepModal
+          runId={selectedRunId}
+          onClose={() => setSweepModalOpen(false)}
+          onApplyParams={async (ruleId, params) => {
+            await handleRecompute({ ruleId, params });
+          }}
+        />
+      )}
+
+      {compareModalOpen && (
+        <RunCompareModal
+          runs={runs}
+          defaultRunA={selectedRunId || ""}
+          onClose={() => setCompareModalOpen(false)}
+          onJumpToVideo={(rid, vid) => {
+            onSelectRunId(rid);
+            setCurrentVideoId(vid);
+            setViewMode("split");
+          }}
+        />
       )}
     </div>
   );
