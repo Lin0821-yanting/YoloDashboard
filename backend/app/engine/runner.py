@@ -111,15 +111,21 @@ class RunSession:
     def pause(self) -> None:
         with self._lock:
             self._paused = True
-        update_run(self.run_id, status="paused")
         self._broadcast_control_state()
+        threading.Thread(
+            target=lambda: update_run(self.run_id, status="paused"),
+            daemon=True,
+        ).start()
 
     def resume(self) -> None:
         with self._lock:
             self._paused = False
             self._history_cursor = -1
-        update_run(self.run_id, status="running")
         self._broadcast_control_state()
+        threading.Thread(
+            target=lambda: update_run(self.run_id, status="running"),
+            daemon=True,
+        ).start()
 
     def stop(self) -> None:
         with self._lock:
@@ -201,6 +207,7 @@ class RunSession:
         if last is not None:
             last["paused"] = paused
             last["speed_rate"] = speed
+            last["status"] = "paused" if paused else "running"
             self._broadcast(last)
 
     def _replay_snapshot(self, snap: Dict[str, Any]) -> None:
@@ -382,10 +389,14 @@ class RunSession:
         frame_idx = 0
         saved_alert_thumb = False
         ema_fps = fps
+        frame_stride = max(1, int(self.project.get("frame_stride", 1) or 1))
+        imgsz = max(160, min(1280, int(self.project.get("imgsz", 640) or 640)))
+        last_detections: List[Detection] = []
 
         try:
             with cache_path.open("w", encoding="utf-8") as cache_fh:
                 while not self._stop_flag:
+                    step_taken = False
                     # Wait while paused unless step budget > 0
                     while True:
                         with self._lock:
@@ -394,10 +405,11 @@ class RunSession:
                             if not paused or self._step_budget > 0:
                                 if paused and self._step_budget > 0:
                                     self._step_budget -= 1
+                                    step_taken = True
                                 break
                         if stop:
                             break
-                        time.sleep(0.05)
+                        time.sleep(0.03)
 
                     if self._stop_flag:
                         break
@@ -412,19 +424,23 @@ class RunSession:
                         width, height = w, h
 
                     timestamp = frame_idx / fps
-                    detections = inference_engine.infer_frame(
-                        model_path=self.project["model_path"],
-                        frame=frame,
-                        conf=float(self.project.get("conf_threshold", 0.25)),
-                        tracker=self.project.get("tracker", "bytetrack.yaml"),
-                    )
+                    should_infer = step_taken or (frame_idx % frame_stride == 0)
+                    if should_infer:
+                        detections = inference_engine.infer_frame(
+                            model_path=self.project["model_path"],
+                            frame=frame,
+                            conf=float(self.project.get("conf_threshold", 0.25)),
+                            tracker=self.project.get("tracker", "bytetrack.yaml"),
+                            imgsz=imgsz,
+                        )
+                        last_detections = detections
+                    else:
+                        detections = list(last_detections)
                     write_cache_line(cache_fh, frame_idx, timestamp, detections)
 
                     with self._lock:
                         rule_instances = list(self.rule_instances)
                         rois = list(self.project.get("rois", []))
-                        paused_now = self._paused
-                        speed_rate = self._speed_rate
 
                     rr_list, any_triggered, highest_level = evaluate_rules_on_frame(
                         rule_instances=rule_instances,
@@ -450,6 +466,7 @@ class RunSession:
                             if rr.get("triggered"):
                                 self._event_log.appendleft(
                                     {
+                                        "video_id": video_rec["id"],
                                         "frame_idx": frame_idx,
                                         "t": round(timestamp, 2),
                                         "rule_name": rr.get("rule_name", rr["rule_id"]),
@@ -459,56 +476,68 @@ class RunSession:
                                     }
                                 )
 
-                    encode_ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                    b64_str = base64.b64encode(buf.tobytes()).decode("ascii") if encode_ok else ""
+                    should_broadcast = should_infer or any_triggered or frame_idx == 0
+                    det_dicts = [d.to_dict() for d in detections]
+
+                    if should_broadcast:
+                        encode_ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                        b64_str = base64.b64encode(buf.tobytes()).decode("ascii") if encode_ok else ""
+                    else:
+                        b64_str = ""
 
                     elapsed = max(1e-4, time.perf_counter() - t0)
                     inst_fps = 1.0 / elapsed
                     ema_fps = 0.8 * ema_fps + 0.2 * inst_fps
 
-                    det_dicts = [d.to_dict() for d in detections]
-                    snap = {
-                        "video_id": video_rec["id"],
-                        "filename": video_rec["filename"],
-                        "frame_idx": frame_idx,
-                        "total_frames": total_frames,
-                        "t": timestamp,
-                        "fps": fps,
-                        "actual_fps": round(ema_fps, 1),
-                        "width": width,
-                        "height": height,
-                        "frame_jpeg_b64": b64_str,
-                        "detections": det_dicts,
-                    }
+                    # Re-read control flags right before building snapshot/payload so a slow
+                    # infer_frame() never overwrites an in-flight pause/speed command.
                     with self._lock:
-                        self._history.append(snap)
-                        self._history_cursor = -1
+                        paused_now = self._paused
+                        speed_rate = self._speed_rate
+                        rois = list(self.project.get("rois", []))
+                        if should_broadcast:
+                            snap = {
+                                "video_id": video_rec["id"],
+                                "filename": video_rec["filename"],
+                                "frame_idx": frame_idx,
+                                "total_frames": total_frames,
+                                "t": timestamp,
+                                "fps": fps,
+                                "actual_fps": round(ema_fps, 1),
+                                "width": width,
+                                "height": height,
+                                "frame_jpeg_b64": b64_str,
+                                "detections": det_dicts,
+                            }
+                            self._history.append(snap)
+                            self._history_cursor = -1
 
-                    payload = {
-                        "type": "frame",
-                        "run_id": self.run_id,
-                        "video_id": video_rec["id"],
-                        "video_index": video_index,
-                        "video_total": video_total,
-                        "filename": video_rec["filename"],
-                        "frame_idx": frame_idx,
-                        "total_frames": total_frames,
-                        "fps": fps,
-                        "actual_fps": round(ema_fps, 1),
-                        "width": width,
-                        "height": height,
-                        "paused": paused_now,
-                        "speed_rate": speed_rate,
-                        "status": "paused" if paused_now else "running",
-                        "triggered": any_triggered,
-                        "level": highest_level,
-                        "frame_jpeg_b64": b64_str,
-                        "detections": det_dicts,
-                        "rois": rois,
-                        "rule_results": rr_list,
-                        "event_log": list(self._event_log),
-                    }
-                    self._broadcast(payload)
+                    if should_broadcast:
+                        payload = {
+                            "type": "frame",
+                            "run_id": self.run_id,
+                            "video_id": video_rec["id"],
+                            "video_index": video_index,
+                            "video_total": video_total,
+                            "filename": video_rec["filename"],
+                            "frame_idx": frame_idx,
+                            "total_frames": total_frames,
+                            "fps": fps,
+                            "actual_fps": round(ema_fps, 1),
+                            "width": width,
+                            "height": height,
+                            "paused": paused_now,
+                            "speed_rate": speed_rate,
+                            "status": "paused" if paused_now else "running",
+                            "triggered": any_triggered,
+                            "level": highest_level,
+                            "frame_jpeg_b64": b64_str,
+                            "detections": det_dicts,
+                            "rois": rois,
+                            "rule_results": rr_list,
+                            "event_log": list(self._event_log),
+                        }
+                        self._broadcast(payload)
 
                     # Pace offline playback if requested slower/faster than natural
                     if not is_stream and not paused_now and speed_rate < 1.0:

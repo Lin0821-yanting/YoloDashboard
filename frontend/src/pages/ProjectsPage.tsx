@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Code2,
   Copy,
+  Cpu,
   FolderOpen,
+  HelpCircle,
   History,
   LayoutGrid,
   Package,
@@ -32,6 +34,7 @@ import { RoiEditorPanel } from "../components/RoiEditorPanel";
 import { RuleEditorModal } from "../components/RuleEditorModal";
 import { PROJECT_TEMPLATES, ProjectTemplate } from "../data/projectTemplates";
 import {
+  DeviceInfo,
   ModelInspectInfo,
   PreflightResponse,
   Project,
@@ -48,6 +51,7 @@ interface ProjectsPageProps {
   onRefreshProjects: () => Promise<void>;
   onStartRun: (projectId: string) => Promise<void>;
   onOpenBatchRun?: (runId: string) => void;
+  deviceInfo?: DeviceInfo | null;
 }
 
 const PARAM_HINTS: Record<string, string> = {
@@ -76,6 +80,8 @@ const DEFAULT_FORM = {
   source_uri: "",
   conf_threshold: 0.25,
   tracker: "bytetrack.yaml",
+  imgsz: 640,
+  frame_stride: 1,
 };
 
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({
@@ -85,10 +91,12 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   onRefreshProjects,
   onStartRun,
   onOpenBatchRun,
+  deviceInfo,
 }) => {
   const [uiMode, setUiMode] = useState<"pro" | "wizard">(projects.length === 0 ? "wizard" : "pro");
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("roi_intrusion");
+  const [showFlowGuide, setShowFlowGuide] = useState<boolean>(false);
 
   const [rules, setRules] = useState<RuleMeta[]>([]);
   const [ruleErrors, setRuleErrors] = useState<{ file: string; error: string }[]>([]);
@@ -159,6 +167,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         source_uri: selectedProject.source_uri,
         conf_threshold: selectedProject.conf_threshold,
         tracker: selectedProject.tracker,
+        imgsz: selectedProject.imgsz ?? 640,
+        frame_stride: selectedProject.frame_stride ?? 1,
       });
       setRuleConfigs(selectedProject.rules || []);
       setRois(selectedProject.rois || []);
@@ -420,6 +430,19 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         <div className="flex items-center gap-2 text-xs">
           <button
             type="button"
+            onClick={() => setShowFlowGuide((v) => !v)}
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition ${
+              showFlowGuide
+                ? "border-blue-300 bg-blue-50 text-blue-700"
+                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            ROI 與規則怎麼運作？
+          </button>
+
+          <button
+            type="button"
             onClick={handleCreateDemo}
             disabled={creatingDemo}
             className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
@@ -449,6 +472,63 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           </select>
         </div>
       </div>
+
+      {/* Collapsible 30s Workflow & Compute Device Guide */}
+      {showFlowGuide && (
+        <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50/90 to-indigo-50/70 p-3.5 text-xs shadow-sm">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-bold text-blue-900">
+              30 秒看懂本平台核心架構：ROI 警戒區 × 規則邏輯 × 事件確認流程
+            </span>
+            <button
+              onClick={() => setShowFlowGuide(false)}
+              className="rounded px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+            >
+              收合說明
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
+            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
+              <div className="font-bold text-slate-800">1. YOLO 模型（找物件）</div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                負責在每一幀找出物件框（例如 <code>person</code>、<code>car</code>）並賦予追蹤 ID，本機預設推論於{" "}
+                <code>{deviceInfo?.device_name || "本機電腦"}</code>。
+              </p>
+            </div>
+            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
+              <div className="font-bold text-slate-800">2. ROI 區域 / 越線（設範圍）</div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                在預覽圖上畫多邊形 <code>zone_a</code> 或虛擬越線 <code>line_1</code>，告訴規則「只需監視畫面中的哪個禁區或門線」。
+              </p>
+            </div>
+            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
+              <div className="font-bold text-slate-800">3. 規則 Rule（寫判斷條件）</div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                右側勾選內建或自訂 Python 規則，例如「<code>person</code> 進入 <code>zone_a</code> 停留超過 1.5 秒」才算異常警報，可即時調整參數熱重載。
+              </p>
+            </div>
+            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
+              <div className="font-bold text-slate-800">4. 事件確認與資料保存</div>
+              <p className="mt-1 text-[11px] text-slate-600">
+                結果全部儲存在本機 <code>YoloDashboard/data/</code>（資料庫與每幀快取）。異常事件可在「即時除錯室右側日誌」、「批次結果牆」及「連續檢閱器」紅點時間軸檢視。
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deviceInfo && !deviceInfo.cuda_available && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            <Cpu className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              <strong>本機目前以 CPU 執行推論</strong>（PyTorch {deviceInfo.torch_version} 未啟用 CUDA）：建議在下方選擇{" "}
+              <code className="rounded bg-amber-100 px-1">yolo11n.pt</code>、將<strong>推理解析度</strong>調為{" "}
+              <code className="rounded bg-amber-100 px-1">320 / 480</code> 或開啟<strong>跳幀加速 (2~3x)</strong>，速度可提升數倍。
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Main Body */}
       {uiMode === "wizard" ? (
@@ -1253,6 +1333,39 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     <option value="bytetrack.yaml">ByteTrack (推薦・穩定快速)</option>
                     <option value="botsort.yaml">BoT-SORT (抗遮擋較佳)</option>
                     <option value="none">不追蹤 (僅偵測框)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Speed Optimization Controls (imgsz & frame_stride) */}
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    推論解析度 (imgsz · 愈小愈快)
+                  </label>
+                  <select
+                    value={form.imgsz}
+                    onChange={(e) => setForm({ ...form, imgsz: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  >
+                    <option value={320}>320 px (CPU 最快・約 3~4x 加速)</option>
+                    <option value={480}>480 px (平衡速度與小物件)</option>
+                    <option value={640}>640 px (標準預設精度)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    跳幀加速 (Frame Stride)
+                  </label>
+                  <select
+                    value={form.frame_stride}
+                    onChange={(e) => setForm({ ...form, frame_stride: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  >
+                    <option value={1}>每 1 幀辨識 (不跳幀・最高精度)</option>
+                    <option value={2}>每 2 幀辨識 1 次 (2x 加速)</option>
+                    <option value={3}>每 3 幀辨識 1 次 (3x 加速)</option>
+                    <option value={5}>每 5 幀辨識 1 次 (5x 加速・極速篩片)</option>
                   </select>
                 </div>
               </div>

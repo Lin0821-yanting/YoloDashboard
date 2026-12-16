@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import APP_NAME, APP_VERSION, FRONTEND_DIST_DIR, ensure_directories
 from app.database import init_db
+from app.engine.inference import get_compute_device_info
 from app.routers import image, projects, rules, runs, videos, ws
 
 
@@ -37,7 +38,12 @@ app.include_router(ws.router)
 
 @app.get("/api/health")
 def api_health():
-    return {"name": APP_NAME, "version": APP_VERSION, "status": "ok"}
+    return {
+        "name": APP_NAME,
+        "version": APP_VERSION,
+        "status": "ok",
+        "device_info": get_compute_device_info(),
+    }
 
 
 if FRONTEND_DIST_DIR.exists():

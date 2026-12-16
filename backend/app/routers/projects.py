@@ -38,6 +38,8 @@ class ProjectCreate(BaseModel):
     rules: List[Dict[str, Any]] = Field(default_factory=list)
     conf_threshold: float = 0.25
     tracker: str = "bytetrack.yaml"
+    imgsz: int = Field(default=640, ge=160, le=1280)
+    frame_stride: int = Field(default=1, ge=1, le=30)
 
 
 class ProjectUpdate(BaseModel):
@@ -49,6 +51,8 @@ class ProjectUpdate(BaseModel):
     rules: Optional[List[Dict[str, Any]]] = None
     conf_threshold: Optional[float] = None
     tracker: Optional[str] = None
+    imgsz: Optional[int] = Field(default=None, ge=160, le=1280)
+    frame_stride: Optional[int] = Field(default=None, ge=1, le=30)
 
 
 class InspectModelRequest(BaseModel):
@@ -119,6 +123,8 @@ def api_duplicate_project(project_id: str):
         "rules": existing.get("rules", []),
         "conf_threshold": existing.get("conf_threshold", 0.25),
         "tracker": existing.get("tracker", "bytetrack.yaml"),
+        "imgsz": existing.get("imgsz", 640),
+        "frame_stride": existing.get("frame_stride", 1),
     }
     created = create_project(copy_data)
     return {"project": created}

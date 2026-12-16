@@ -7,7 +7,7 @@ import { ImageStudio } from "./pages/ImageStudio";
 import { LiveStudio } from "./pages/LiveStudio";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ReviewQueue } from "./pages/ReviewQueue";
-import { Project } from "./types";
+import { DeviceInfo, Project } from "./types";
 
 type TabId = "image" | "projects" | "live" | "batch" | "review";
 
@@ -18,7 +18,8 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.4.3");
+  const [appVersion, setAppVersion] = useState("0.4.4");
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
 
   const refreshProjects = useCallback(async () => {
     const res = await api.listProjects();
@@ -29,7 +30,13 @@ export default function App() {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    api.health().then((h) => setAppVersion(h.version)).catch(() => {});
+    api
+      .health()
+      .then((h) => {
+        setAppVersion(h.version);
+        if (h.device_info) setDeviceInfo(h.device_info);
+      })
+      .catch(() => {});
     refreshProjects().catch(() => {});
   }, []);
 
@@ -64,6 +71,18 @@ export default function App() {
               <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
                 v{appVersion}
               </span>
+              {deviceInfo && (
+                <span
+                  title={deviceInfo.warning || `PyTorch ${deviceInfo.torch_version} · ${deviceInfo.device_name}`}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    deviceInfo.cuda_available
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  {deviceInfo.cuda_available ? `GPU: ${deviceInfo.device_name}` : "本機 CPU 模式・較慢"}
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-500">YOLO 影像辨識、即時邏輯除錯與批次檢閱平台</p>
           </div>
@@ -98,6 +117,7 @@ export default function App() {
               onSelectProject={setSelectedProjectId}
               onRefreshProjects={refreshProjects}
               onStartRun={handleStartRun}
+              deviceInfo={deviceInfo}
               onOpenBatchRun={(rid) => {
                 setSelectedBatchRunId(rid);
                 setTab("batch");
@@ -112,6 +132,11 @@ export default function App() {
               onGoBatchWall={(rid) => {
                 setSelectedBatchRunId(rid);
                 setTab("batch");
+              }}
+              onOpenReview={(rid, vid) => {
+                setSelectedBatchRunId(rid);
+                if (vid) setReviewVideoId(vid);
+                setTab("review");
               }}
             />
           )}

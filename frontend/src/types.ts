@@ -12,6 +12,14 @@ export interface ProjectRuleConfig {
   params: Record<string, string | number | boolean>;
 }
 
+export interface DeviceInfo {
+  device: string;
+  device_name: string;
+  cuda_available: boolean;
+  torch_version: string;
+  warning?: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -22,6 +30,8 @@ export interface Project {
   rules: ProjectRuleConfig[];
   conf_threshold: number;
   tracker: string;
+  imgsz?: number;
+  frame_stride?: number;
   created_at: string;
 }
 
@@ -83,6 +93,7 @@ export interface RuleResultItem {
 }
 
 export interface LiveEventLogItem {
+  video_id?: string;
   frame_idx: number;
   t: number;
   rule_name: string;

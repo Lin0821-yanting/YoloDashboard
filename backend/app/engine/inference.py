@@ -1,4 +1,5 @@
 import threading
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -6,6 +7,33 @@ import numpy as np
 
 from app.config import BASE_DIR
 from app.rules.base import Detection
+
+
+@lru_cache(maxsize=1)
+def get_compute_device_info() -> Dict[str, Any]:
+    """Return cached PyTorch compute device capabilities for health & UI diagnostics."""
+    try:
+        import torch
+
+        cuda_ok = bool(torch.cuda.is_available())
+        device_name = str(torch.cuda.get_device_name(0)) if cuda_ok else "CPU"
+        return {
+            "device": "cuda:0" if cuda_ok else "cpu",
+            "device_name": device_name,
+            "cuda_available": cuda_ok,
+            "torch_version": str(torch.__version__),
+            "warning": None
+            if cuda_ok
+            else "目前安裝為 CPU 版 PyTorch，推論較慢；建議啟用跳幀 / 較小解析度，或安裝 CUDA 版 PyTorch 使用 GPU 加速。",
+        }
+    except Exception as exc:
+        return {
+            "device": "cpu",
+            "device_name": "CPU",
+            "cuda_available": False,
+            "torch_version": "unknown",
+            "warning": f"無法偵測 GPU ({exc})，目前使用 CPU。",
+        }
 
 
 class YoloInferenceEngine:
@@ -88,8 +116,10 @@ class YoloInferenceEngine:
         frame: np.ndarray,
         conf: float = 0.25,
         tracker: str = "bytetrack.yaml",
+        imgsz: int = 640,
     ) -> List[Detection]:
         model = self.get_model(model_path)
+        imgsz_val = max(160, min(1280, int(imgsz or 640)))
         use_track = bool(tracker and tracker.lower() != "none")
         if use_track:
             try:
@@ -97,13 +127,14 @@ class YoloInferenceEngine:
                     frame,
                     persist=True,
                     conf=conf,
+                    imgsz=imgsz_val,
                     tracker=tracker,
                     verbose=False,
                 )
             except Exception:
-                results = model.predict(frame, conf=conf, verbose=False)
+                results = model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
         else:
-            results = model.predict(frame, conf=conf, verbose=False)
+            results = model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
 
         detections: List[Detection] = []
         if not results:

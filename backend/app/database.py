@@ -52,6 +52,8 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 rules_json TEXT NOT NULL DEFAULT '[]',
                 conf_threshold REAL NOT NULL DEFAULT 0.25,
                 tracker TEXT NOT NULL DEFAULT 'bytetrack.yaml',
+                imgsz INTEGER NOT NULL DEFAULT 640,
+                frame_stride INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
 
@@ -99,9 +101,16 @@ def init_db(db_path: Optional[Path] = None) -> None:
             );
             """
         )
+        # Idempotent schema migrations for existing databases
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
+        if "imgsz" not in cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN imgsz INTEGER NOT NULL DEFAULT 640")
+        if "frame_stride" not in cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN frame_stride INTEGER NOT NULL DEFAULT 1")
 
 
 def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "name": row["name"],
@@ -112,6 +121,8 @@ def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
         "rules": json.loads(row["rules_json"] or "[]"),
         "conf_threshold": row["conf_threshold"],
         "tracker": row["tracker"],
+        "imgsz": int(row["imgsz"]) if "imgsz" in keys and row["imgsz"] is not None else 640,
+        "frame_stride": int(row["frame_stride"]) if "frame_stride" in keys and row["frame_stride"] is not None else 1,
         "created_at": row["created_at"],
     }
 
@@ -182,8 +193,8 @@ def create_project(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict
     with db_session(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO projects (id, name, model_path, source_type, source_uri, rois_json, rules_json, conf_threshold, tracker, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO projects (id, name, model_path, source_type, source_uri, rois_json, rules_json, conf_threshold, tracker, imgsz, frame_stride, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project_id,
@@ -195,6 +206,8 @@ def create_project(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict
                 json.dumps(data.get("rules", []), ensure_ascii=False),
                 float(data.get("conf_threshold", 0.25)),
                 data.get("tracker", "bytetrack.yaml"),
+                int(data.get("imgsz", 640)),
+                max(1, int(data.get("frame_stride", 1))),
                 created_at,
             ),
         )
@@ -214,12 +227,14 @@ def update_project(project_id: str, patch: Dict[str, Any], db_path: Optional[Pat
         "rules_json": json.dumps(patch["rules"] if "rules" in patch else existing["rules"], ensure_ascii=False),
         "conf_threshold": float(patch.get("conf_threshold", existing["conf_threshold"])),
         "tracker": patch.get("tracker", existing["tracker"]),
+        "imgsz": int(patch.get("imgsz", existing.get("imgsz", 640))),
+        "frame_stride": max(1, int(patch.get("frame_stride", existing.get("frame_stride", 1)))),
     }
     with db_session(db_path) as conn:
         conn.execute(
             """
             UPDATE projects
-            SET name = ?, model_path = ?, source_type = ?, source_uri = ?, rois_json = ?, rules_json = ?, conf_threshold = ?, tracker = ?
+            SET name = ?, model_path = ?, source_type = ?, source_uri = ?, rois_json = ?, rules_json = ?, conf_threshold = ?, tracker = ?, imgsz = ?, frame_stride = ?
             WHERE id = ?
             """,
             (
@@ -231,6 +246,8 @@ def update_project(project_id: str, patch: Dict[str, Any], db_path: Optional[Pat
                 fields["rules_json"],
                 fields["conf_threshold"],
                 fields["tracker"],
+                fields["imgsz"],
+                fields["frame_stride"],
                 project_id,
             ),
         )

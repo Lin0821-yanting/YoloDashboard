@@ -1,5 +1,6 @@
 import {
   BrowseResponse,
+  DeviceInfo,
   ImageModelsResponse,
   ImagePredictResponse,
   ModelInspectInfo,
@@ -57,7 +58,8 @@ async function fetchWithTimeout(
 }
 
 export const api = {
-  health: () => apiFetch<{ name: string; version: string; status: string }>("/api/health"),
+  health: () =>
+    apiFetch<{ name: string; version: string; status: string; device_info?: DeviceInfo }>("/api/health"),
 
   listProjects: () => apiFetch<{ projects: Project[] }>("/api/projects"),
   createProject: (data: Omit<Project, "id" | "created_at">) =>

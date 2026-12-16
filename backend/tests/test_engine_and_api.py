@@ -139,7 +139,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     # Mock inference_engine so test runs fast without needing a real .pt file
     frame_counter = {"n": 0}
 
-    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml"):
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640):
         frame_counter["n"] += 1
         # clip_alert.mp4 gets 10 frames (first 10 calls) with a person; clip_ok.mp4 gets no detections
         if frame_counter["n"] <= 10:
@@ -150,7 +150,9 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.4.3"
+        health = client.get("/api/health").json()
+        assert health["version"] == "0.4.4"
+        assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project
@@ -513,4 +515,59 @@ def test_demo_project_and_online_rule_editor(isolated_env, monkeypatch):
         )
         assert good.status_code == 200
         assert any(r["rule_id"] == "custom.demo_rule" for r in good.json()["rules"])
+
+
+def test_speed_settings_and_pause_sync(isolated_env, monkeypatch):
+    from app.engine.inference import inference_engine
+    from app.rules.base import Detection
+
+    video_dir = isolated_env / "videos_stride"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "stride_test.mp4", num_frames=6)
+
+    infer_calls = []
+
+    def tracking_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640):
+        infer_calls.append(imgsz)
+        time.sleep(0.03)
+        return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 40.0, 120.0, 160.0), track_id=1)]
+
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", tracking_infer)
+
+    with TestClient(app) as client:
+        proj_res = client.post(
+            "/api/projects",
+            json={
+                "name": "Speed Stride Test",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "imgsz": 320,
+                "frame_stride": 2,
+            },
+        )
+        assert proj_res.status_code == 200
+        proj = proj_res.json()["project"]
+        assert proj["imgsz"] == 320
+        assert proj["frame_stride"] == 2
+
+        run_id = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        # Immediately send pause while worker runs, verify paused control accepted or run finished cleanly
+        ctrl = client.post(f"/api/runs/{run_id}/control", json={"action": "pause"})
+        assert ctrl.status_code in (200, 404)
+        if ctrl.status_code == 200:
+            time.sleep(0.08)
+            assert client.post(f"/api/runs/{run_id}/control", json={"action": "resume"}).status_code in (200, 404)
+
+        for _ in range(50):
+            r = client.get(f"/api/runs/{run_id}").json()["run"]
+            if r["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        assert r["status"] == "completed"
+        # 6 frames with frame_stride=2 -> infer called on frames 0, 2, 4 (3 times total) with imgsz=320
+        assert len(infer_calls) == 3
+        assert all(sz == 320 for sz in infer_calls)
+
 

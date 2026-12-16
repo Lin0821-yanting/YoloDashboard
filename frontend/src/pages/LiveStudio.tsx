@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
+  Film,
   LayoutGrid,
   Pause,
   Pentagon,
@@ -21,6 +23,7 @@ interface LiveStudioProps {
   project: Project | null;
   onRefreshProjects: () => Promise<void>;
   onGoBatchWall: (runId: string) => void;
+  onOpenReview?: (runId: string, videoId?: string) => void;
 }
 
 export const LiveStudio: React.FC<LiveStudioProps> = ({
@@ -28,10 +31,13 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
   project,
   onRefreshProjects,
   onGoBatchWall,
+  onOpenReview,
 }) => {
   const [frameData, setFrameData] = useState<LiveFramePayload | null>(null);
   const [runStatus, setRunStatus] = useState<string>("idle");
   const [wsError, setWsError] = useState<string>("");
+  const [optimisticPaused, setOptimisticPaused] = useState<boolean | null>(null);
+  const [pendingTip, setPendingTip] = useState<string>("");
 
   const [showBoxes, setShowBoxes] = useState(true);
   const [showRois, setShowRois] = useState(true);
@@ -45,6 +51,8 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
   useEffect(() => {
     if (!runId) return;
     setWsError("");
+    setOptimisticPaused(null);
+    setPendingTip("");
     setRunStatus("connecting");
     const ws = createLiveSocket(runId);
     wsRef.current = ws;
@@ -54,11 +62,16 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
         const msg: LiveFramePayload = JSON.parse(ev.data);
         if (msg.type === "frame") {
           setFrameData(msg);
+          setOptimisticPaused(null);
+          setPendingTip("");
           setRunStatus(msg.paused ? "paused" : "running");
         } else if (msg.type === "run_status") {
+          setOptimisticPaused(null);
+          setPendingTip("");
           setRunStatus(msg.status || "completed");
         } else if (msg.type === "error") {
           setWsError(msg.message || "執行錯誤");
+          setPendingTip("");
           setRunStatus("failed");
         }
       } catch {
@@ -76,11 +89,36 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
     };
   }, [runId]);
 
+  const isFinished = runStatus === "completed" || runStatus === "stopped" || runStatus === "failed";
+  const isPaused = optimisticPaused ?? Boolean(frameData?.paused);
+
   const sendCmd = async (cmd: Record<string, unknown>) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(cmd));
-    } else if (runId) {
-      await api.controlRun(runId, cmd as { action: string });
+    const act = String(cmd.action || "");
+    if (isFinished && ["pause", "resume", "step", "stop"].includes(act)) {
+      return;
+    }
+    if (act === "pause") {
+      setOptimisticPaused(true);
+      setPendingTip("已送出暫停指令（等待目前這幀推論完成後停駐）...");
+    } else if (act === "resume") {
+      setOptimisticPaused(false);
+      setPendingTip("已恢復即時推論...");
+    } else if (act === "step") {
+      setOptimisticPaused(true);
+      setPendingTip(Number(cmd.delta) < 0 ? "切換至上一幀..." : "推論下一幀中...");
+    } else if (act === "stop") {
+      setPendingTip("正在停止本次執行...");
+    }
+
+    try {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify(cmd));
+      } else if (runId) {
+        await api.controlRun(runId, cmd as { action: string });
+      }
+    } catch (e) {
+      setPendingTip("");
+      setWsError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -221,6 +259,39 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
           </div>
         )}
 
+        {isFinished && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <span>
+                本次任務已{runStatus === "stopped" ? "手動停止" : runStatus === "failed" ? "異常結束" : "全數辨識完成"}，結果與警報區間已寫入本機資料庫。
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onOpenReview && (
+                <button
+                  onClick={() => onOpenReview(runId, frameData?.video_id)}
+                  className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-700"
+                >
+                  <Film className="h-3.5 w-3.5" /> 前往連續檢閱器確認事件
+                </button>
+              )}
+              <button
+                onClick={() => onGoBatchWall(runId)}
+                className="flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-3 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" /> 批次結果牆
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isFinished && pendingTip && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+            {pendingTip}
+          </div>
+        )}
+
         {/* Video Frame + Canvas */}
         <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-sm">
           {frameData?.frame_jpeg_b64 ? (
@@ -251,38 +322,43 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
         {/* Bottom Controls */}
         <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-sm">
           <div className="flex items-center gap-2">
-            {frameData?.paused ? (
+            {isPaused ? (
               <button
+                disabled={isFinished}
                 onClick={() => sendCmd({ action: "resume" })}
-                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-700"
+                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Play className="h-3.5 w-3.5" /> 繼續
               </button>
             ) : (
               <button
+                disabled={isFinished}
                 onClick={() => sendCmd({ action: "pause" })}
-                className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-white hover:bg-amber-600"
+                className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Pause className="h-3.5 w-3.5" /> 暫停
               </button>
             )}
             <button
+              disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: -1 })}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100"
-              title="上一幀"
+              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+              title="上一幀（自動暫停並回退已緩存的影格）"
             >
               <ChevronLeft className="h-3.5 w-3.5" /> 上一幀
             </button>
             <button
+              disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: 1 })}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100"
-              title="下一幀"
+              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+              title="下一幀（推論並推進 1 幀）"
             >
               下一幀 <ChevronRight className="h-3.5 w-3.5" />
             </button>
             <button
+              disabled={isFinished}
               onClick={() => sendCmd({ action: "stop" })}
-              className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-medium text-rose-700 hover:bg-rose-100"
+              className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-medium text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Square className="h-3.5 w-3.5" /> 停止
             </button>
@@ -431,7 +507,17 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
         {/* Event Log */}
         <div className="flex h-48 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <h3 className="mb-2 text-xs font-bold text-slate-800">即時觸發事件日誌</h3>
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-xs font-bold text-slate-800">即時觸發事件日誌</h3>
+            {onOpenReview && (
+              <button
+                onClick={() => onOpenReview(runId, frameData?.video_id)}
+                className="text-[11px] font-semibold text-blue-600 hover:underline"
+              >
+                開啟檢閱器確認完整片段 →
+              </button>
+            )}
+          </div>
           <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
             {(frameData?.event_log || []).map((ev, i) => (
               <div
@@ -445,6 +531,15 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
                   <span className="font-medium text-slate-800">{ev.rule_name}</span>
                   <div className="text-slate-600">{ev.message}</div>
                 </div>
+                {onOpenReview && ev.video_id && (
+                  <button
+                    onClick={() => onOpenReview(runId, ev.video_id)}
+                    className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+                    title="跳至連續檢閱器查看前後片段"
+                  >
+                    檢閱
+                  </button>
+                )}
               </div>
             ))}
             {(!frameData?.event_log || frameData.event_log.length === 0) && (
