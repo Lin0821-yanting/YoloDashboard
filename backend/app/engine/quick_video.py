@@ -232,7 +232,7 @@ class QuickVideoSession:
 
     def _replay_snapshot(self, snap: Dict[str, Any]) -> None:
         resolved = resolve_model_identifier(self.model_name)
-        model = inference_engine.get_model(resolved)
+        model = inference_engine.get_model(resolved, session_key=f"quick:{self.session_id}")
         res = self._infer_single_frame(model, snap["raw_frame"])
         with self._lock:
             paused = self._paused
@@ -327,7 +327,7 @@ class QuickVideoSession:
 
         try:
             resolved = resolve_model_identifier(self.model_name)
-            model = inference_engine.get_model(resolved)
+            model = inference_engine.get_model(resolved, session_key=f"quick:{self.session_id}")
 
             cap = cv2.VideoCapture(self.source)
             if not cap.isOpened():
@@ -507,6 +507,7 @@ class QuickVideoSession:
                 annotated_writer.release()
             if preprocessed_writer is not None:
                 preprocessed_writer.release()
+            inference_engine.release_session(f"quick:{self.session_id}")
 
 
 class QuickVideoManager:

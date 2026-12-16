@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from collections import deque
+import copy
 import threading
 import time
 from pathlib import Path
@@ -45,12 +46,29 @@ def _discover_video_files(source_type: str, source_uri: str) -> List[Path]:
     raise ValueError(f"Unsupported batch source_type: {source_type}")
 
 
+def _build_project_snapshot(project: Dict[str, Any]) -> Dict[str, Any]:
+    """Create an immutable config snapshot for reproducibility and historical run review."""
+    return {
+        "project_id": project.get("id"),
+        "name": project.get("name"),
+        "model_path": project.get("model_path"),
+        "source_type": project.get("source_type"),
+        "source_uri": project.get("source_uri"),
+        "rois": copy.deepcopy(project.get("rois", [])),
+        "rules": copy.deepcopy(project.get("rules", [])),
+        "conf_threshold": float(project.get("conf_threshold", 0.25)),
+        "tracker": project.get("tracker", "bytetrack.yaml"),
+        "imgsz": int(project.get("imgsz", 640) or 640),
+        "frame_stride": max(1, int(project.get("frame_stride", 1) or 1)),
+    }
+
+
 class RunSession:
     """Manages execution, pause/step/speed control, and WebSocket broadcast for one run."""
 
     def __init__(self, run_record: Dict[str, Any], project: Dict[str, Any]) -> None:
         self.run_id: str = run_record["id"]
-        self.project: Dict[str, Any] = project
+        self.project: Dict[str, Any] = copy.deepcopy(project)
         self.mode: str = run_record["mode"]
 
         self._lock = threading.Lock()
@@ -212,8 +230,8 @@ class RunSession:
 
     def _replay_snapshot(self, snap: Dict[str, Any]) -> None:
         detections = [Detection.from_dict(d) for d in snap["detections"]]
-        # Evaluate on a shallow-copied rule state so stepping doesn't corrupt live state
-        temp_states: Dict[str, Dict[str, Any]] = {}
+        # Restore exact rule states entering that frame so paused parameter tuning reflects dwell/streak accurately
+        temp_states: Dict[str, Dict[str, Any]] = copy.deepcopy(snap.get("rule_states_before") or {})
         with self._lock:
             rule_instances = list(self.rule_instances)
             rois = list(self.project.get("rois", []))
@@ -277,7 +295,7 @@ class RunSession:
                 for idx, (fpath, vrec) in enumerate(video_records):
                     if self._stop_flag:
                         break
-                    inference_engine.reset_tracker(self.project["model_path"])
+                    inference_engine.reset_tracker(self.project["model_path"], session_key=self.run_id)
                     alerts = self._process_capture(
                         source=str(fpath),
                         video_rec=vrec,
@@ -344,6 +362,8 @@ class RunSession:
                     "message": f"{type(exc).__name__}: {exc}",
                 }
             )
+        finally:
+            inference_engine.release_session(self.run_id)
 
     def _process_capture(
         self,
@@ -432,6 +452,7 @@ class RunSession:
                             conf=float(self.project.get("conf_threshold", 0.25)),
                             tracker=self.project.get("tracker", "bytetrack.yaml"),
                             imgsz=imgsz,
+                            session_key=self.run_id,
                         )
                         last_detections = detections
                     else:
@@ -442,6 +463,7 @@ class RunSession:
                         rule_instances = list(self.rule_instances)
                         rois = list(self.project.get("rois", []))
 
+                    rule_states_before = copy.deepcopy(self.rule_states)
                     rr_list, any_triggered, highest_level = evaluate_rules_on_frame(
                         rule_instances=rule_instances,
                         rule_states=self.rule_states,
@@ -508,6 +530,7 @@ class RunSession:
                                 "height": height,
                                 "frame_jpeg_b64": b64_str,
                                 "detections": det_dicts,
+                                "rule_states_before": rule_states_before,
                             }
                             self._history.append(snap)
                             self._history_cursor = -1
@@ -581,9 +604,13 @@ class RunManager:
         if mode == "batch":
             _discover_video_files(project["source_type"], project["source_uri"])
 
-        run_rec = create_run(project_id=project_id, mode=mode, status="running")
+        snapshot = _build_project_snapshot(project)
+        run_rec = create_run(project_id=project_id, mode=mode, status="running", config_snapshot=snapshot)
         session = RunSession(run_rec, project)
         with self._lock:
+            # Prune old finished sessions to bound memory while preserving active sessions
+            for rid in [k for k, s in self._sessions.items() if s._thread and not s._thread.is_alive()]:
+                self._sessions.pop(rid, None)
             self._sessions[run_rec["id"]] = session
         session.start()
         return run_rec

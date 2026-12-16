@@ -65,6 +65,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 started_at TEXT NOT NULL,
                 finished_at TEXT,
                 summary_json TEXT NOT NULL DEFAULT '{}',
+                config_snapshot_json TEXT NOT NULL DEFAULT '{}',
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
             );
 
@@ -99,6 +100,19 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 snapshot_path TEXT,
                 FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS ground_truth_events (
+                id TEXT PRIMARY KEY,
+                video_id TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT 'alert',
+                start_sec REAL NOT NULL,
+                end_sec REAL NOT NULL,
+                start_frame INTEGER NOT NULL DEFAULT 0,
+                end_frame INTEGER NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+            );
             """
         )
         # Idempotent schema migrations for existing databases
@@ -107,6 +121,9 @@ def init_db(db_path: Optional[Path] = None) -> None:
             conn.execute("ALTER TABLE projects ADD COLUMN imgsz INTEGER NOT NULL DEFAULT 640")
         if "frame_stride" not in cols:
             conn.execute("ALTER TABLE projects ADD COLUMN frame_stride INTEGER NOT NULL DEFAULT 1")
+        run_cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+        if "config_snapshot_json" not in run_cols:
+            conn.execute("ALTER TABLE runs ADD COLUMN config_snapshot_json TEXT NOT NULL DEFAULT '{}'")
 
 
 def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
@@ -128,6 +145,7 @@ def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def _row_to_run(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "project_id": row["project_id"],
@@ -136,6 +154,21 @@ def _row_to_run(row: sqlite3.Row) -> Dict[str, Any]:
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
         "summary": json.loads(row["summary_json"] or "{}"),
+        "config_snapshot": json.loads(row["config_snapshot_json"] or "{}") if "config_snapshot_json" in keys else {},
+    }
+
+
+def _row_to_ground_truth(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "video_id": row["video_id"],
+        "label": row["label"],
+        "start_sec": float(row["start_sec"]),
+        "end_sec": float(row["end_sec"]),
+        "start_frame": int(row["start_frame"]),
+        "end_frame": int(row["end_frame"]),
+        "note": row["note"] or "",
+        "created_at": row["created_at"],
     }
 
 
@@ -262,16 +295,23 @@ def delete_project(project_id: str, db_path: Optional[Path] = None) -> bool:
 
 # --- Run CRUD ---
 
-def create_run(project_id: str, mode: str, status: str = "running", db_path: Optional[Path] = None) -> Dict[str, Any]:
+def create_run(
+    project_id: str,
+    mode: str,
+    status: str = "running",
+    config_snapshot: Optional[Dict[str, Any]] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
     run_id = str(uuid.uuid4())
     started_at = utc_now_iso()
+    snap_json = json.dumps(config_snapshot or {}, ensure_ascii=False)
     with db_session(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO runs (id, project_id, status, mode, started_at, summary_json)
-            VALUES (?, ?, ?, ?, ?, '{}')
+            INSERT INTO runs (id, project_id, status, mode, started_at, summary_json, config_snapshot_json)
+            VALUES (?, ?, ?, ?, ?, '{}', ?)
             """,
-            (run_id, project_id, status, mode, started_at),
+            (run_id, project_id, status, mode, started_at, snap_json),
         )
     return get_run(run_id, db_path)  # type: ignore[return-value]
 
@@ -299,6 +339,7 @@ def update_run(
     status: Optional[str] = None,
     finished_at: Optional[str] = None,
     summary: Optional[Dict[str, Any]] = None,
+    config_snapshot: Optional[Dict[str, Any]] = None,
     db_path: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     existing = get_run(run_id, db_path)
@@ -308,17 +349,43 @@ def update_run(
         conn.execute(
             """
             UPDATE runs
-            SET status = ?, finished_at = ?, summary_json = ?
+            SET status = ?, finished_at = ?, summary_json = ?, config_snapshot_json = ?
             WHERE id = ?
             """,
             (
                 status if status is not None else existing["status"],
                 finished_at if finished_at is not None else existing["finished_at"],
                 json.dumps(summary if summary is not None else existing["summary"], ensure_ascii=False),
+                json.dumps(
+                    config_snapshot if config_snapshot is not None else existing.get("config_snapshot", {}),
+                    ensure_ascii=False,
+                ),
                 run_id,
             ),
         )
     return get_run(run_id, db_path)
+
+
+def mark_orphaned_runs_interrupted(db_path: Optional[Path] = None) -> int:
+    """Reconcile any leftover running/paused runs after server restart/crash so states never stick."""
+    now = utc_now_iso()
+    with db_session(db_path) as conn:
+        cur = conn.execute(
+            """
+            UPDATE runs
+            SET status = 'interrupted', finished_at = COALESCE(finished_at, ?)
+            WHERE status IN ('running', 'paused')
+            """,
+            (now,),
+        )
+        conn.execute(
+            """
+            UPDATE videos
+            SET status = 'interrupted'
+            WHERE status IN ('running', 'pending')
+            """
+        )
+        return int(cur.rowcount or 0)
 
 
 # --- Video & Event CRUD ---
@@ -430,3 +497,46 @@ def list_events(video_id: str, db_path: Optional[Path] = None) -> List[Dict[str,
             (video_id,),
         ).fetchall()
         return [_row_to_event(r) for r in rows]
+
+
+# --- Ground Truth Annotation CRUD (Workstream A2) ---
+
+def list_ground_truth(video_id: str, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM ground_truth_events WHERE video_id = ? ORDER BY start_sec ASC, start_frame ASC",
+            (video_id,),
+        ).fetchall()
+        return [_row_to_ground_truth(r) for r in rows]
+
+
+def add_ground_truth(
+    video_id: str,
+    start_sec: float,
+    end_sec: float,
+    label: str = "alert",
+    start_frame: int = 0,
+    end_frame: int = 0,
+    note: str = "",
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    gt_id = str(uuid.uuid4())
+    s_sec = max(0.0, min(float(start_sec), float(end_sec)))
+    e_sec = max(s_sec, float(end_sec))
+    created_at = utc_now_iso()
+    with db_session(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO ground_truth_events (id, video_id, label, start_sec, end_sec, start_frame, end_frame, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (gt_id, video_id, label, s_sec, e_sec, int(start_frame), int(end_frame), note, created_at),
+        )
+        row = conn.execute("SELECT * FROM ground_truth_events WHERE id = ?", (gt_id,)).fetchone()
+        return _row_to_ground_truth(row)
+
+
+def delete_ground_truth(gt_id: str, db_path: Optional[Path] = None) -> bool:
+    with db_session(db_path) as conn:
+        cur = conn.execute("DELETE FROM ground_truth_events WHERE id = ?", (gt_id,))
+        return cur.rowcount > 0

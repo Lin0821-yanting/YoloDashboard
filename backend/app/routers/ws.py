@@ -3,6 +3,7 @@ import json
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.database import get_run
 from app.engine.quick_video import quick_video_manager
 from app.engine.runner import run_manager
 
@@ -14,7 +15,20 @@ async def ws_live_run(websocket: WebSocket, run_id: str):
     await websocket.accept()
     session = run_manager.get_session(run_id)
     if not session:
-        await websocket.send_json({"type": "error", "message": "Run session is not active"})
+        run_rec = get_run(run_id)
+        if run_rec:
+            summary = run_rec.get("summary") or {}
+            await websocket.send_json(
+                {
+                    "type": "run_status",
+                    "run_id": run_id,
+                    "status": run_rec["status"],
+                    "video_count": summary.get("video_count", 0),
+                    "total_alerts": summary.get("total_alerts", 0),
+                }
+            )
+        else:
+            await websocket.send_json({"type": "error", "message": "Run session is not active"})
         await websocket.close()
         return
 

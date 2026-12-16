@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from app.database import get_project, get_run, list_runs, list_videos, update_run, utc_now_iso
 from app.engine.cache import recompute_video_from_cache
-from app.engine.runner import run_manager
+from app.engine.runner import _build_project_snapshot, run_manager
 from app.rules.loader import rule_registry
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
@@ -100,6 +100,7 @@ def api_recompute_run(run_id: str):
         run_id,
         finished_at=run_rec.get("finished_at") or utc_now_iso(),
         summary={"video_count": len(videos), "total_alerts": total_alerts, "recomputed_at": utc_now_iso()},
+        config_snapshot=_build_project_snapshot(project),
     )
     return {
         "run": updated,

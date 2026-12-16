@@ -42,6 +42,7 @@ class YoloInferenceEngine:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._models: Dict[str, object] = {}
+        self._session_locks: Dict[str, threading.Lock] = {}
 
     @staticmethod
     def resolve_path(model_path: str) -> str:
@@ -54,16 +55,30 @@ class YoloInferenceEngine:
                 return str(candidate)
         return raw
 
-    def get_model(self, model_path: str):
+    @staticmethod
+    def _slot_key(resolved_path: str, session_key: Optional[str] = None) -> str:
+        return f"{session_key}::{resolved_path}" if session_key else resolved_path
+
+    def get_model(self, model_path: str, session_key: Optional[str] = None):
         path = self.resolve_path(model_path)
+        slot = self._slot_key(path, session_key)
         with self._lock:
-            if path not in self._models:
+            if slot not in self._models:
                 from ultralytics import YOLO
 
                 if not Path(path).exists() and not path.endswith(".pt"):
                     raise FileNotFoundError(f"Model file not found: {path}")
-                self._models[path] = YOLO(path)
-            return self._models[path]
+                self._models[slot] = YOLO(path)
+                self._session_locks[slot] = threading.Lock()
+            return self._models[slot]
+
+    def release_session(self, session_key: str) -> None:
+        """Free isolated YOLO predictor/tracker instances once a run/quick session finishes."""
+        prefix = f"{session_key}::"
+        with self._lock:
+            for k in [key for key in self._models.keys() if key.startswith(prefix)]:
+                self._models.pop(k, None)
+                self._session_locks.pop(k, None)
 
     def inspect_model(self, model_path: str, load_if_missing: bool = False) -> Dict[str, Any]:
         resolved = self.resolve_path(model_path)
@@ -102,12 +117,19 @@ class YoloInferenceEngine:
         info["classes"] = classes
         return info
 
-    def reset_tracker(self, model_path: str) -> None:
-        """Reset Ultralytics predictor/tracker state between videos in a batch."""
-        path = str(Path(model_path))
+    def reset_tracker(self, model_path: str, session_key: Optional[str] = None) -> None:
+        """Reset Ultralytics predictor/tracker state between videos in a single session."""
+        path = self.resolve_path(model_path)
+        slot = self._slot_key(path, session_key)
         with self._lock:
-            model = self._models.get(path)
-            if model is not None and getattr(model, "predictor", None) is not None:
+            model = self._models.get(slot)
+            slot_lock = self._session_locks.get(slot)
+        if model is not None:
+            if slot_lock:
+                with slot_lock:
+                    if getattr(model, "predictor", None) is not None:
+                        model.predictor = None
+            elif getattr(model, "predictor", None) is not None:
                 model.predictor = None
 
     def infer_frame(
@@ -117,24 +139,35 @@ class YoloInferenceEngine:
         conf: float = 0.25,
         tracker: str = "bytetrack.yaml",
         imgsz: int = 640,
+        session_key: Optional[str] = None,
     ) -> List[Detection]:
-        model = self.get_model(model_path)
+        resolved = self.resolve_path(model_path)
+        slot = self._slot_key(resolved, session_key)
+        model = self.get_model(model_path, session_key=session_key)
+        slot_lock = self._session_locks.get(slot)
         imgsz_val = max(160, min(1280, int(imgsz or 640)))
         use_track = bool(tracker and tracker.lower() != "none")
-        if use_track:
-            try:
-                results = model.track(
-                    frame,
-                    persist=True,
-                    conf=conf,
-                    imgsz=imgsz_val,
-                    tracker=tracker,
-                    verbose=False,
-                )
-            except Exception:
-                results = model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
+
+        def _predict():
+            if use_track:
+                try:
+                    return model.track(
+                        frame,
+                        persist=True,
+                        conf=conf,
+                        imgsz=imgsz_val,
+                        tracker=tracker,
+                        verbose=False,
+                    )
+                except Exception:
+                    return model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
+            return model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
+
+        if slot_lock:
+            with slot_lock:
+                results = _predict()
         else:
-            results = model.predict(frame, conf=conf, imgsz=imgsz_val, verbose=False)
+            results = _predict()
 
         detections: List[Detection] = []
         if not results:

@@ -106,8 +106,12 @@ def api_get_video_playback(
     project = get_project(run_rec["project_id"])
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    data = build_video_playback_data(video, project, rule_registry, offset=offset, limit=limit)
+    # Use the run's immutable config_snapshot when available so project edits never contradict old runs
+    snap = run_rec.get("config_snapshot") or {}
+    effective_project = {**project, **snap} if snap else project
+    data = build_video_playback_data(video, effective_project, rule_registry, offset=offset, limit=limit)
     data["events"] = list_events(video_id)
+    data["config_snapshot"] = effective_project
     return data
 
 

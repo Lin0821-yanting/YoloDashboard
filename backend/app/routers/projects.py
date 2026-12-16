@@ -249,17 +249,21 @@ async def api_upload_project_source(files: List[UploadFile] = File(...)):
     if not files:
         raise HTTPException(status_code=400, detail="請至少選擇一個影片檔")
 
-    batch_dir = app_config.UPLOADS_DIR / f"project_{uuid.uuid4().hex[:8]}"
+    batch_dir = (app_config.UPLOADS_DIR / f"project_{uuid.uuid4().hex[:8]}").resolve()
     batch_dir.mkdir(parents=True, exist_ok=True)
     saved: List[str] = []
 
-    for f in files:
+    for f in files[:200]:
         if not f.filename:
             continue
-        safe_name = Path(f.filename).name
+        safe_name = Path(f.filename.replace("\\", "/")).name
+        if not safe_name or safe_name.startswith("."):
+            continue
         if Path(safe_name).suffix.lower() not in VIDEO_EXTENSIONS:
             continue
-        dest = batch_dir / safe_name
+        dest = (batch_dir / safe_name).resolve()
+        if not dest.is_relative_to(batch_dir):
+            continue
         dest.write_bytes(await f.read())
         saved.append(safe_name)
 

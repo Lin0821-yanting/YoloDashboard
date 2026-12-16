@@ -139,14 +139,14 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     # Mock inference_engine so test runs fast without needing a real .pt file
     frame_counter = {"n": 0}
 
-    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640):
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
         frame_counter["n"] += 1
         # clip_alert.mp4 gets 10 frames (first 10 calls) with a person; clip_ok.mp4 gets no detections
         if frame_counter["n"] <= 10:
             return [Detection(cls_id=0, cls_name="person", conf=0.92, bbox=(80.0, 60.0, 180.0, 200.0), track_id=1)]
         return []
 
-    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path: None)
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
@@ -293,7 +293,7 @@ def test_image_ops_and_predict_endpoints(isolated_env, monkeypatch):
         def predict(self, *args, **kwargs):
             return [FakeResult()]
 
-    monkeypatch.setattr(inference_engine, "get_model", lambda path: FakeModel())
+    monkeypatch.setattr(inference_engine, "get_model", lambda path, session_key=None: FakeModel())
 
     ok, png_buf = cv2.imencode(".png", img)
     assert ok
@@ -366,7 +366,7 @@ def test_quick_video_stream_and_ws(isolated_env, monkeypatch):
         def predict(self, *args, **kwargs):
             return [FakeResult()]
 
-    monkeypatch.setattr(inference_engine, "get_model", lambda path: FakeModel())
+    monkeypatch.setattr(inference_engine, "get_model", lambda path, session_key=None: FakeModel())
 
     with TestClient(app) as client:
         with video_path.open("rb") as fh:
@@ -539,12 +539,12 @@ def test_speed_settings_and_pause_sync(isolated_env, monkeypatch):
 
     infer_calls = []
 
-    def tracking_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640):
+    def tracking_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
         infer_calls.append(imgsz)
         time.sleep(0.03)
         return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 40.0, 120.0, 160.0), track_id=1)]
 
-    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path: None)
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
     monkeypatch.setattr(inference_engine, "infer_frame", tracking_infer)
 
     with TestClient(app) as client:
@@ -581,5 +581,114 @@ def test_speed_settings_and_pause_sync(isolated_env, monkeypatch):
         # 6 frames with frame_stride=2 -> infer called on frames 0, 2, 4 (3 times total) with imgsz=320
         assert len(infer_calls) == 3
         assert all(sz == 320 for sz in infer_calls)
+
+
+def test_a1_security_isolation_snapshot_and_paused_replay(isolated_env, monkeypatch):
+    from app.database import create_run, get_run, mark_orphaned_runs_interrupted
+    from app.engine.inference import inference_engine
+    from app.engine.runner import RunSession
+    from app.rules.base import Detection
+
+    # 1. Session-key isolation check
+    slot_a = inference_engine._slot_key("yolo11n.pt", "run-A")
+    slot_b = inference_engine._slot_key("yolo11n.pt", "run-B")
+    assert slot_a != slot_b
+
+    video_dir = isolated_env / "videos_a1"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "a1.mp4", num_frames=8)
+
+    def simple_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
+        return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 40.0, 120.0, 160.0), track_id=7)]
+
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", simple_infer)
+
+    with TestClient(app) as client:
+        # 2. Security: reject traversal & forbidden imports in rule editor
+        bad_path = client.put("/api/rules/file", json={"filename": "../evil.py", "content": "x = 1"})
+        assert bad_path.status_code == 400
+        bad_ast = client.put("/api/rules/file", json={"filename": "bad_ast.py", "content": "import subprocess\n"})
+        assert bad_ast.status_code == 400
+
+        # 3. Config snapshot immutability when project is edited after a run
+        proj = client.post(
+            "/api/projects",
+            json={
+                "name": "Snapshot Proj",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 1, "consecutive_frames": 2},
+                    }
+                ],
+                "imgsz": 480,
+                "frame_stride": 2,
+            },
+        ).json()["project"]
+
+        run_id = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            r = client.get(f"/api/runs/{run_id}").json()["run"]
+            if r["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        assert r["status"] == "completed"
+        assert r["config_snapshot"]["imgsz"] == 480
+
+        # Mutate project to min_count=5 -> old run's playback MUST still evaluate against snapshot (min_count=1)
+        client.patch(
+            f"/api/projects/{proj['id']}",
+            json={
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 5, "consecutive_frames": 2},
+                    }
+                ],
+                "imgsz": 320,
+            },
+        )
+        vid = client.get(f"/api/runs/{run_id}/videos").json()["videos"][0]
+        pb = client.get(f"/api/videos/{vid['id']}/playback").json()
+        assert pb["config_snapshot"]["imgsz"] == 480
+        assert pb["frames"][-1]["rule_results"][0]["triggered"] is True
+
+        # 4. Paused param replay preserves prior rule state (streak=2 before frame 2 -> lowering threshold keeps triggered)
+        fake_run = create_run(proj["id"], "batch", status="paused", config_snapshot=r["config_snapshot"])
+        sess = RunSession(fake_run, {**proj, **r["config_snapshot"]})
+        sess._paused = True
+        sess._history.append(
+            {
+                "video_id": vid["id"],
+                "filename": "a1.mp4",
+                "frame_idx": 2,
+                "total_frames": 8,
+                "t": 0.2,
+                "fps": 10.0,
+                "actual_fps": 10.0,
+                "width": 320,
+                "height": 240,
+                "frame_jpeg_b64": "",
+                "detections": [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 40.0, 120.0, 160.0), track_id=7).to_dict()],
+                "rule_states_before": {"builtin.threshold_filter": {"streak": 2}},
+            }
+        )
+        captured = []
+        sess._broadcast = lambda payload: captured.append(payload)
+        sess.update_rule_params("builtin.threshold_filter", {"consecutive_frames": 3})
+        assert captured and captured[-1]["rule_results"][0]["triggered"] is True
+
+        # 5. Orphaned running/paused run cleanup reconciles cleanly
+        orphan = create_run(proj["id"], "batch", status="running")
+        cleaned = mark_orphaned_runs_interrupted()
+        assert cleaned >= 1
+        assert get_run(orphan["id"])["status"] == "interrupted"
+
 
 

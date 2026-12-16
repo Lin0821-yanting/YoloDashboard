@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -52,14 +53,49 @@ class SaveRuleFileRequest(BaseModel):
     content: str
 
 
+_FORBIDDEN_IMPORTS = {"subprocess", "shutil", "socket", "ctypes", "urllib", "requests", "http"}
+_FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "system", "popen", "rmtree"}
+
+
 def _safe_rule_path(filename: str) -> Path:
     ensure_directories()
-    clean = Path(filename.strip()).name
+    raw = filename.strip()
+    if not raw or ".." in raw or "/" in raw or "\\" in raw:
+        raise HTTPException(status_code=400, detail="無效的規則檔名（不可包含路徑分隔或 ..）")
+    clean = Path(raw).name
     if not clean.endswith(".py"):
         clean += ".py"
     if not clean or clean.startswith("_"):
         raise HTTPException(status_code=400, detail="無效的規則檔名（需為 .py 且不可為底線開頭）")
-    return RULES_DIR / clean
+    resolved = (RULES_DIR / clean).resolve()
+    if not resolved.is_relative_to(RULES_DIR.resolve()):
+        raise HTTPException(status_code=400, detail="規則路徑超出允許範圍")
+    return resolved
+
+
+def _validate_rule_ast(content: str, filename: str) -> None:
+    try:
+        tree = ast.parse(content, filename=filename)
+    except SyntaxError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Python 語法錯誤 (第 {exc.lineno} 行): {exc.msg}",
+        )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in _FORBIDDEN_IMPORTS:
+                    raise HTTPException(status_code=400, detail=f"安全檢查拒絕：規則不可匯入 {root}")
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if root in _FORBIDDEN_IMPORTS:
+                raise HTTPException(status_code=400, detail=f"安全檢查拒絕：規則不可匯入 {root}")
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+            if name in _FORBIDDEN_CALLS:
+                raise HTTPException(status_code=400, detail=f"安全檢查拒絕：規則不可呼叫危險函式 {name}()")
 
 
 @router.get("")
@@ -107,13 +143,7 @@ def api_read_rule_file(name: str):
 @router.put("/file")
 def api_save_rule_file(payload: SaveRuleFileRequest):
     p = _safe_rule_path(payload.filename)
-    try:
-        compile(payload.content, str(p), "exec")
-    except SyntaxError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Python 語法錯誤 (第 {exc.lineno} 行): {exc.msg}",
-        )
+    _validate_rule_ast(payload.content, str(p))
     p.write_text(payload.content, encoding="utf-8")
     res = rule_registry.reload()
     for sess in list(run_manager._sessions.values()):
