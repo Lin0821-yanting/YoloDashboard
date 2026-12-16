@@ -1,9 +1,12 @@
+from collections import OrderedDict
 import csv
 import io
 import mimetypes
 from pathlib import Path
-from typing import Optional
+import threading
+from typing import Optional, Tuple
 
+import cv2
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -12,6 +15,58 @@ from app.engine.cache import build_video_playback_data
 from app.rules.loader import rule_registry
 
 router = APIRouter(tags=["videos"])
+
+_CAP_CACHE_LOCK = threading.Lock()
+_CAP_CACHE: "OrderedDict[str, Tuple[cv2.VideoCapture, int, threading.Lock]]" = OrderedDict()
+
+
+def _read_video_frame_jpeg(file_path: Path, frame_idx: int) -> bytes:
+    """Decode a single frame as JPEG bytes using a small LRU OpenCV VideoCapture cache."""
+    key = str(file_path)
+    with _CAP_CACHE_LOCK:
+        entry = _CAP_CACHE.get(key)
+        if entry is None:
+            cap = cv2.VideoCapture(key)
+            if not cap.isOpened():
+                raise RuntimeError(f"Cannot open video: {key}")
+            entry = (cap, -1, threading.Lock())
+            _CAP_CACHE[key] = entry
+            if len(_CAP_CACHE) > 4:
+                _, (old_cap, _, old_lock) = _CAP_CACHE.popitem(last=False)
+                with old_lock:
+                    old_cap.release()
+        else:
+            _CAP_CACHE.move_to_end(key)
+        cap, cursor, cap_lock = entry
+
+    target = max(0, int(frame_idx))
+    with cap_lock:
+        if cursor != target:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            # Clamp to last readable frame when near end
+            total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            if total > 0 and target >= total:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, total - 1))
+                ok, frame = cap.read()
+                new_cursor = total
+            else:
+                new_cursor = -1
+        else:
+            new_cursor = target + 1
+
+        with _CAP_CACHE_LOCK:
+            if key in _CAP_CACHE:
+                _CAP_CACHE[key] = (cap, new_cursor, cap_lock)
+
+        if not ok or frame is None:
+            raise ValueError(f"Frame {frame_idx} unreadable")
+
+        ok_enc, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        if not ok_enc:
+            raise RuntimeError("JPEG encode failed")
+        return buf.tobytes()
 
 
 @router.get("/api/runs/{run_id}/videos")
@@ -65,6 +120,25 @@ def api_get_video_thumbnail(video_id: str):
     if not p.exists():
         raise HTTPException(status_code=404, detail="Thumbnail file missing")
     return FileResponse(str(p), media_type="image/jpeg")
+
+
+@router.get("/api/videos/{video_id}/frame/{frame_idx}")
+def api_get_video_frame(video_id: str, frame_idx: int):
+    video = get_video(video_id)
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found")
+    file_path = Path(video["file_path"])
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Video file not found on disk")
+    try:
+        jpeg_bytes = _read_video_frame_jpeg(file_path, frame_idx)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return Response(
+        content=jpeg_bytes,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=120"},
+    )
 
 
 @router.get("/api/videos/{video_id}/stream")

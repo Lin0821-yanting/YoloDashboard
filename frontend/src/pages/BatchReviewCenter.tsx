@@ -50,6 +50,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const [recomputing, setRecomputing] = useState(false);
   const [bannerMsg, setBannerMsg] = useState("");
   const [videoLoadError, setVideoLoadError] = useState("");
+  const [compatMode, setCompatMode] = useState(false);
 
   const [playback, setPlayback] = useState<VideoPlaybackData | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -133,6 +134,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     }
     let cancelled = false;
     setVideoLoadError("");
+    setCompatMode(false);
     setEventJumpTip("");
     setActiveEventIdx(-1);
     setPlayback(null);
@@ -145,6 +147,9 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       .then((data) => {
         if (!cancelled) {
           setPlayback(data);
+          if (data.total_frames > 0 && data.fps > 0) {
+            setDuration((prev) => (prev > 0 ? prev : data.total_frames / data.fps));
+          }
         }
       })
       .catch((e) => {
@@ -184,7 +189,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const seekTo = useCallback((sec: number) => {
     const target = Math.max(0, sec);
     const v = videoRef.current;
-    if (v) {
+    if (v && !compatMode) {
       try {
         v.currentTime = target;
       } catch {
@@ -192,7 +197,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       }
     }
     setCurrentTime(target);
-  }, []);
+  }, [compatMode]);
 
   const jumpEvent = useCallback(
     (delta: number) => {
@@ -303,6 +308,29 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     }
   };
 
+  const togglePlay = useCallback(() => {
+    if (compatMode) {
+      if (!isPlaying && highlightMode && playback && sortedEvents.length === 0) {
+        switchToNextAlertVideo(true);
+        return;
+      }
+      setIsPlaying((prev) => {
+        if (!prev && duration > 0 && currentTime >= duration - 0.05) {
+          setCurrentTime(0);
+        }
+        return !prev;
+      });
+      return;
+    }
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      v.play().catch(() => {});
+    } else {
+      v.pause();
+    }
+  }, [compatMode, isPlaying, highlightMode, playback, sortedEvents.length, switchToNextAlertVideo, duration, currentTime]);
+
   const currentFrameData: PlaybackFrame | null = useMemo(() => {
     if (!playback || playback.frames.length === 0) return null;
     const fps = playback.fps || 30;
@@ -313,10 +341,25 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     return playback.frames[idx] || null;
   }, [playback, currentTime]);
 
+  const activeFrameIdx = useMemo(() => {
+    if (currentFrameData) return currentFrameData.frame_idx;
+    const fps = playback?.fps || videos[currentIdx]?.fps || 30;
+    const total = playback?.total_frames || videos[currentIdx]?.total_frames || 1;
+    return Math.min(Math.max(0, total - 1), Math.max(0, Math.round(currentTime * fps)));
+  }, [currentFrameData, playback, videos, currentIdx, currentTime]);
+
   useEffect(() => {
-    const v = videoRef.current;
-    if (!v || !playback || !autoResumeHighlightRef.current) return;
+    if (!playback || !autoResumeHighlightRef.current) return;
     if (sortedEvents.length === 0) return;
+    if (compatMode) {
+      autoResumeHighlightRef.current = false;
+      const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
+      setCurrentTime(targetSec);
+      setIsPlaying(true);
+      return;
+    }
+    const v = videoRef.current;
+    if (!v) return;
     autoResumeHighlightRef.current = false;
     const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
     const tryPlay = () => {
@@ -331,11 +374,60 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     if (v.readyState >= 1) {
       tryPlay();
     }
-  }, [playback, sortedEvents]);
+  }, [playback, sortedEvents, compatMode]);
 
   useEffect(() => {
     let rafId = 0;
-    const tick = () => {
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+
+      if (compatMode) {
+        if (isPlaying) {
+          const maxDur =
+            duration > 0
+              ? duration
+              : (playback?.total_frames || 48) / (playback?.fps || 30);
+          setCurrentTime((prev) => {
+            let nextT = prev + dt;
+            if (highlightMode && playback) {
+              if (sortedEvents.length === 0) {
+                setIsPlaying(false);
+                switchToNextAlertVideo(true);
+                return prev;
+              }
+              const pad = 1.5;
+              const insideAny = sortedEvents.some(
+                (ev) => nextT >= Math.max(0, ev.start_sec - pad) && nextT <= ev.end_sec + pad
+              );
+              if (!insideAny) {
+                const nextEv = sortedEvents.find((ev) => ev.start_sec - pad > nextT);
+                if (nextEv) {
+                  nextT = Math.max(0, nextEv.start_sec - pad);
+                } else {
+                  setIsPlaying(false);
+                  switchToNextAlertVideo(true);
+                  return prev;
+                }
+              }
+            }
+            if (nextT >= maxDur) {
+              setIsPlaying(false);
+              if (highlightMode) {
+                switchToNextAlertVideo(true);
+              } else if (videos.length > 1) {
+                switchVideo(1);
+              }
+              return maxDur;
+            }
+            return nextT;
+          });
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const v = videoRef.current;
       if (v) {
         const t = v.currentTime || 0;
@@ -366,7 +458,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [highlightMode, playback, sortedEvents, switchToNextAlertVideo]);
+  }, [compatMode, isPlaying, duration, highlightMode, playback, sortedEvents, videos.length, switchVideo, switchToNextAlertVideo]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -398,20 +490,12 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
         jumpEvent(-1);
       } else if (e.key === " ") {
         e.preventDefault();
-        const v = videoRef.current;
-        if (!v) return;
-        if (v.paused) {
-          v.play().catch(() => {});
-          setIsPlaying(true);
-        } else {
-          v.pause();
-          setIsPlaying(false);
-        }
+        togglePlay();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewMode, switchVideo, jumpEvent, seekTo, currentTime, playback]);
+  }, [viewMode, switchVideo, jumpEvent, seekTo, togglePlay, currentTime, playback]);
 
   const handleRecompute = async () => {
     if (!selectedRunId) return;
@@ -770,6 +854,15 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               </div>
             </div>
 
+            {compatMode && (
+              <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] text-blue-800">
+                <span>
+                  此影片採非 H.264 編碼（如 OpenCV mp4v / avi），已自動切換「相容串流逐幀播放模式」。
+                </span>
+                <span className="font-mono font-semibold">Frame #{activeFrameIdx}</span>
+              </div>
+            )}
+
             {videoLoadError && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 影片載入異常：{videoLoadError}
@@ -779,42 +872,60 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
             {/* Video Player + Canvas Container (Key the whole wrapper per video to avoid insertBefore reconciliation issues) */}
             <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-sm">
               {currentVideoId ? (
-                <div key={currentVideoId} className="relative max-h-full max-w-full">
-                  <video
-                    ref={videoRef}
-                    src={api.videoStreamUrl(currentVideoId)}
-                    preload="metadata"
-                    onLoadedMetadata={(e) => {
-                      const vidEl = e.currentTarget;
-                      setDuration(vidEl.duration || 0);
-                      if (autoResumeHighlightRef.current && sortedEvents.length > 0) {
-                        autoResumeHighlightRef.current = false;
-                        const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
-                        vidEl.currentTime = targetSec;
-                        setCurrentTime(targetSec);
-                        vidEl.play().catch(() => {});
-                      }
-                    }}
-                    onPlay={() => {
-                      if (highlightMode && playback && sortedEvents.length === 0) {
-                        videoRef.current?.pause();
-                        switchToNextAlertVideo(true);
-                        return;
-                      }
-                      setIsPlaying(true);
-                    }}
-                    onPause={() => setIsPlaying(false)}
-                    onEnded={() => {
-                      setIsPlaying(false);
-                      if (highlightMode) {
-                        switchToNextAlertVideo(true);
-                      } else if (videos.length > 1) {
-                        switchVideo(1);
-                      }
-                    }}
-                    onError={() => setVideoLoadError("無法解碼此影片串流，請確認檔案是否存在")}
-                    className="block max-h-[62vh] w-auto"
-                  />
+                <div key={`${currentVideoId}-${compatMode ? "compat" : "native"}`} className="relative max-h-full max-w-full">
+                  {compatMode ? (
+                    <img
+                      src={api.videoFrameUrl(currentVideoId, activeFrameIdx)}
+                      alt={videos[currentIdx]?.filename || "Video frame"}
+                      onError={() => setVideoLoadError("無法解碼此影片檔案，請確認檔案是否存在")}
+                      className="block max-h-[62vh] w-auto select-none"
+                    />
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      src={api.videoStreamUrl(currentVideoId)}
+                      preload="metadata"
+                      onLoadedMetadata={(e) => {
+                        const vidEl = e.currentTarget;
+                        setDuration(vidEl.duration || 0);
+                        if (autoResumeHighlightRef.current && sortedEvents.length > 0) {
+                          autoResumeHighlightRef.current = false;
+                          const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
+                          vidEl.currentTime = targetSec;
+                          setCurrentTime(targetSec);
+                          vidEl.play().catch(() => {});
+                        }
+                      }}
+                      onPlay={() => {
+                        if (highlightMode && playback && sortedEvents.length === 0) {
+                          videoRef.current?.pause();
+                          switchToNextAlertVideo(true);
+                          return;
+                        }
+                        setIsPlaying(true);
+                      }}
+                      onPause={() => setIsPlaying(false)}
+                      onEnded={() => {
+                        setIsPlaying(false);
+                        if (highlightMode) {
+                          switchToNextAlertVideo(true);
+                        } else if (videos.length > 1) {
+                          switchVideo(1);
+                        }
+                      }}
+                      onError={() => {
+                        setCompatMode(true);
+                        setVideoLoadError("");
+                        const vMeta = videos[currentIdx];
+                        const totalF = playback?.total_frames || vMeta?.total_frames || 0;
+                        const fpsVal = playback?.fps || vMeta?.fps || 30;
+                        if (totalF > 0 && fpsVal > 0) {
+                          setDuration(totalF / fpsVal);
+                        }
+                      }}
+                      className="block max-h-[62vh] w-auto"
+                    />
+                  )}
                   <CanvasOverlay
                     width={playback?.width || 1280}
                     height={playback?.height || 720}
@@ -883,15 +994,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     <ChevronDown className="h-4 w-4" />
                   </button>
                   <button
-                    onClick={() => {
-                      const v = videoRef.current;
-                      if (!v) return;
-                      if (v.paused) {
-                        v.play().catch(() => {});
-                      } else {
-                        v.pause();
-                      }
-                    }}
+                    onClick={togglePlay}
                     disabled={!currentVideoId}
                     className="flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1 font-medium text-white hover:bg-blue-700 disabled:opacity-45"
                   >

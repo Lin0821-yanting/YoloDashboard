@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.4.7"
+        assert health["version"] == "0.4.8"
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
@@ -213,6 +213,10 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
         stream_res = client.get(f"/api/videos/{vid_id}/stream", headers={"Range": "bytes=0-100"})
         assert stream_res.status_code == 206
+
+        frame_res = client.get(f"/api/videos/{vid_id}/frame/0")
+        assert frame_res.status_code == 200
+        assert frame_res.headers["content-type"].startswith("image/jpeg")
 
         csv_res = client.get(f"/api/runs/{run_id}/export-csv")
         assert csv_res.status_code == 200

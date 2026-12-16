@@ -185,6 +185,8 @@ export const api = {
   getVideoPlayback: (videoId: string) =>
     apiFetch<VideoPlaybackData>(`/api/videos/${videoId}/playback`),
   videoStreamUrl: (videoId: string) => `/api/videos/${videoId}/stream`,
+  videoFrameUrl: (videoId: string, frameIdx: number) =>
+    `/api/videos/${videoId}/frame/${Math.max(0, Math.floor(frameIdx))}`,
   videoThumbnailUrl: (videoId: string) => `/api/videos/${videoId}/thumbnail`,
   exportRunCsvUrl: (runId: string) => `/api/runs/${runId}/export-csv`,
 
