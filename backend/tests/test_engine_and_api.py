@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.4.6"
+        assert health["version"] == "0.4.7"
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
@@ -204,6 +204,12 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
         pb = client.get(f"/api/videos/{vid_id}/playback").json()
         assert len(pb["frames"]) == 10
         assert len(pb["events"]) == 1
+
+        pb_slice = client.get(f"/api/videos/{vid_id}/playback?offset=2&limit=4").json()
+        assert len(pb_slice["frames"]) == 4
+        assert pb_slice["offset"] == 2
+        assert pb_slice["has_more"] is True
+        assert pb_slice["frames"][0]["frame_idx"] == 2
 
         stream_res = client.get(f"/api/videos/{vid_id}/stream", headers={"Range": "bytes=0-100"})
         assert stream_res.status_code == 206
@@ -495,6 +501,8 @@ def test_demo_project_and_online_rule_editor(isolated_env, monkeypatch):
         assert demo_res.status_code == 200
         demo_proj = demo_res.json()["project"]
         assert Path(demo_proj["source_uri"]).exists()
+        assert demo_proj["imgsz"] == 480
+        assert demo_proj["frame_stride"] == 2
 
         # Read template for non-existent rule file
         tpl = client.get("/api/rules/file?name=demo_rule.py").json()

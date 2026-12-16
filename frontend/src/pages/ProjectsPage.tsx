@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Code2,
   Copy,
   Cpu,
@@ -20,6 +21,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Trash2,
   Upload,
@@ -97,6 +99,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("roi_intrusion");
   const [showFlowGuide, setShowFlowGuide] = useState<boolean>(false);
+  const [showAdvancedParams, setShowAdvancedParams] = useState<boolean>(false);
 
   const [rules, setRules] = useState<RuleMeta[]>([]);
   const [ruleErrors, setRuleErrors] = useState<{ file: string; error: string }[]>([]);
@@ -788,6 +791,64 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   >
                     瀏覽其他 .pt 模型檔...
                   </button>
+
+                  {/* Novice Speed Preset Selector */}
+                  <div className="border-t border-slate-200 pt-2.5">
+                    <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>C. 執行速度模式</span>
+                      {!deviceInfo?.cuda_available && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          筆電 CPU 建議選快速
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                      {[
+                        {
+                          label: "極速篩片",
+                          sub: "320px · 跳幀3x",
+                          imgsz: 320,
+                          stride: 3,
+                        },
+                        {
+                          label: "快速均衡",
+                          sub: "480px · 跳幀2x",
+                          imgsz: 480,
+                          stride: 2,
+                        },
+                        {
+                          label: "標準精度",
+                          sub: "640px · 不跳幀",
+                          imgsz: 640,
+                          stride: 1,
+                        },
+                      ].map((preset) => {
+                        const active =
+                          form.imgsz === preset.imgsz && form.frame_stride === preset.stride;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                imgsz: preset.imgsz,
+                                frame_stride: preset.stride,
+                              })
+                            }
+                            className={`rounded-lg border p-2 text-left transition ${
+                              active
+                                ? "border-blue-500 bg-blue-50 text-blue-800"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-blue-300"
+                            }`}
+                          >
+                            <div className="font-bold">{preset.label}</div>
+                            <div className="text-[10px] text-slate-500">{preset.sub}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1306,68 +1367,110 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">
-                    偵測信心門檻 ({form.conf_threshold})
-                  </label>
-                  <input
-                    type="range"
-                    step="0.05"
-                    min="0.05"
-                    max="0.95"
-                    value={form.conf_threshold}
-                    onChange={(e) =>
-                      setForm({ ...form, conf_threshold: parseFloat(e.target.value) || 0.25 })
-                    }
-                    className="w-full accent-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600">追蹤器 (Tracker)</label>
-                  <select
-                    value={form.tracker}
-                    onChange={(e) => setForm({ ...form, tracker: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
-                  >
-                    <option value="bytetrack.yaml">ByteTrack (推薦・穩定快速)</option>
-                    <option value="botsort.yaml">BoT-SORT (抗遮擋較佳)</option>
-                    <option value="none">不追蹤 (僅偵測框)</option>
-                  </select>
-                </div>
-              </div>
+              {/* Collapsible Technical Inference & Speed Parameters */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedParams((v) => !v)}
+                  className="flex w-full items-center justify-between px-3 py-2 text-xs text-slate-700 hover:bg-slate-100/70"
+                >
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+                    <Sliders className="h-3.5 w-3.5 text-blue-600" />
+                    進階辨識與提速參數
+                  </span>
+                  <span className="flex items-center gap-2 font-mono text-[11px] text-slate-500">
+                    門檻 {form.conf_threshold} ·{" "}
+                    {form.tracker === "none"
+                      ? "不追蹤"
+                      : form.tracker.replace(".yaml", "")}{" "}
+                    · {form.imgsz}px · 跳幀 {form.frame_stride}x
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${
+                        showAdvancedParams ? "rotate-180" : ""
+                      }`}
+                    />
+                  </span>
+                </button>
 
-              {/* Speed Optimization Controls (imgsz & frame_stride) */}
-              <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    推論解析度 (imgsz · 愈小愈快)
-                  </label>
-                  <select
-                    value={form.imgsz}
-                    onChange={(e) => setForm({ ...form, imgsz: Number(e.target.value) })}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                  >
-                    <option value={320}>320 px (CPU 最快・約 3~4x 加速)</option>
-                    <option value={480}>480 px (平衡速度與小物件)</option>
-                    <option value={640}>640 px (標準預設精度)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    跳幀加速 (Frame Stride)
-                  </label>
-                  <select
-                    value={form.frame_stride}
-                    onChange={(e) => setForm({ ...form, frame_stride: Number(e.target.value) })}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                  >
-                    <option value={1}>每 1 幀辨識 (不跳幀・最高精度)</option>
-                    <option value={2}>每 2 幀辨識 1 次 (2x 加速)</option>
-                    <option value={3}>每 3 幀辨識 1 次 (3x 加速)</option>
-                    <option value={5}>每 5 幀辨識 1 次 (5x 加速・極速篩片)</option>
-                  </select>
-                </div>
+                {showAdvancedParams && (
+                  <div className="space-y-3 border-t border-slate-200 bg-white p-3">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          className="mb-1 block text-xs font-medium text-slate-700"
+                          title="信心低於此門檻的框會被濾掉；誤判太多可調高，漏抓可調低"
+                        >
+                          信心門檻 ({form.conf_threshold}) · 濾除不確定物件
+                        </label>
+                        <input
+                          type="range"
+                          step="0.05"
+                          min="0.05"
+                          max="0.95"
+                          value={form.conf_threshold}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              conf_threshold: parseFloat(e.target.value) || 0.25,
+                            })
+                          }
+                          className="w-full accent-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          className="mb-1 block text-xs font-medium text-slate-700"
+                          title="為移動中的同一個人/車維持固定 ID，ROI 停留時間與越線規則需要開啟追蹤"
+                        >
+                          物件追蹤器 (維持跨幀編號)
+                        </label>
+                        <select
+                          value={form.tracker}
+                          onChange={(e) => setForm({ ...form, tracker: e.target.value })}
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value="bytetrack.yaml">ByteTrack (推薦・穩定快速)</option>
+                          <option value="botsort.yaml">BoT-SORT (抗遮擋較佳)</option>
+                          <option value="none">不追蹤 (僅偵測框)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          推論解析度 (imgsz · 愈小愈快)
+                        </label>
+                        <select
+                          value={form.imgsz}
+                          onChange={(e) => setForm({ ...form, imgsz: Number(e.target.value) })}
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value={320}>320 px (CPU 最快・約 3~4x 加速)</option>
+                          <option value={480}>480 px (平衡速度與小物件)</option>
+                          <option value={640}>640 px (標準預設精度)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-700">
+                          跳幀加速 (每幾幀執行 1 次 AI)
+                        </label>
+                        <select
+                          value={form.frame_stride}
+                          onChange={(e) =>
+                            setForm({ ...form, frame_stride: Number(e.target.value) })
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value={1}>每 1 幀辨識 (不跳幀・最高精度)</option>
+                          <option value={2}>每 2 幀辨識 1 次 (2x 加速)</option>
+                          <option value={3}>每 3 幀辨識 1 次 (3x 加速)</option>
+                          <option value={5}>每 5 幀辨識 1 次 (5x 加速・極速篩片)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Inline Visual ROI & Line Drawing Panel */}

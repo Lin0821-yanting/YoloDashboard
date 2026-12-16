@@ -543,12 +543,30 @@ async def api_preflight_check(payload: PreflightRequest):
 
 @router.post("/utils/create-demo")
 async def api_create_demo_project():
-    """Generate synthetic multi-clip demo videos and create a ready-to-run starter project."""
+    """Generate synthetic multi-clip demo videos (with real person crop so YOLO triggers reliably) and create a starter project."""
 
     def _build_demo():
+        import numpy as np
+
         app_config.ensure_directories()
         demo_dir = app_config.DATA_DIR / "demo_videos"
         demo_dir.mkdir(parents=True, exist_ok=True)
+
+        # Locate Ultralytics bundled real person asset (zidane.jpg) so standard COCO models detect a real person offline
+        person_patch = None
+        try:
+            import ultralytics
+
+            asset_img = Path(ultralytics.__file__).parent / "assets" / "zidane.jpg"
+            if asset_img.exists():
+                raw_img = cv2.imread(str(asset_img))
+                if raw_img is not None:
+                    target_h = 210
+                    scale = target_h / float(raw_img.shape[0])
+                    target_w = max(80, int(raw_img.shape[1] * scale))
+                    person_patch = cv2.resize(raw_img, (target_w, target_h))
+        except Exception:
+            person_patch = None
 
         clips = [
             ("demo_zone_entry.mp4", True),
@@ -562,32 +580,31 @@ async def api_create_demo_project():
             out_path = demo_dir / fname
             writer = cv2.VideoWriter(str(out_path), fourcc, fps, (w, h))
             for idx in range(48):
-                frame = np.full((h, w, 3), 238, dtype=np.uint8)
-                # Background corridor grid lines
-                cv2.rectangle(frame, (40, 40), (w - 40, h - 40), (200, 208, 220), 2)
+                frame = np.full((h, w, 3), 236, dtype=np.uint8)
+                # Corridor background boundary & zone marker backdrop
+                cv2.rectangle(frame, (40, 40), (w - 40, h - 40), (195, 205, 218), 2)
+                if with_motion and 8 <= idx <= 44:
+                    if person_patch is not None:
+                        ph, pw = person_patch.shape[:2]
+                        cx = int(w * 0.5 + ((idx - 26) / 18.0) * 55)
+                        x0 = max(45, min(w - 45 - pw, cx - pw // 2))
+                        y0 = 96
+                        frame[y0 : y0 + ph, x0 : x0 + pw] = person_patch
+                    else:
+                        cx = int(w * 0.5)
+                        cy = 205
+                        cv2.circle(frame, (cx, cy - 45), 18, (59, 130, 246), -1)
+                        cv2.rectangle(frame, (cx - 24, cy - 24), (cx + 24, cy + 52), (37, 99, 235), -1)
+
                 cv2.putText(
                     frame,
-                    f"YoloDashboard Demo · {fname} · F{idx:02d}",
-                    (52, 72),
+                    f"YoloDashboard Demo - {fname} - F{idx:02d}",
+                    (52, 68),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.65,
+                    0.58,
                     (71, 85, 105),
                     2,
                 )
-                if with_motion:
-                    cx = int(120 + (idx / 47.0) * 400)
-                    cy = 205
-                    cv2.circle(frame, (cx, cy - 45), 18, (59, 130, 246), -1)
-                    cv2.rectangle(frame, (cx - 24, cy - 24), (cx + 24, cy + 52), (37, 99, 235), -1)
-                    cv2.putText(
-                        frame,
-                        "DEMO TARGET",
-                        (cx - 48, cy + 78),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5,
-                        (30, 64, 175),
-                        1,
-                    )
                 writer.write(frame)
             writer.release()
 
@@ -605,7 +622,7 @@ async def api_create_demo_project():
                         "id": "zone_a",
                         "name": "zone_a",
                         "type": "polygon",
-                        "points": [[0.25, 0.25], [0.75, 0.25], [0.75, 0.85], [0.25, 0.85]],
+                        "points": [[0.2, 0.22], [0.8, 0.22], [0.8, 0.9], [0.2, 0.9]],
                         "color": "#a855f7",
                     }
                 ],
@@ -617,18 +634,18 @@ async def api_create_demo_project():
                             "roi_name": "zone_a",
                             "target_classes": "person",
                             "min_conf": 0.35,
-                            "dwell_seconds": 1.0,
+                            "dwell_seconds": 0.8,
                             "anchor": "center",
                         },
                     }
                 ],
                 "conf_threshold": 0.25,
                 "tracker": "bytetrack.yaml",
+                "imgsz": 480,
+                "frame_stride": 2,
             }
         )
         return proj
-
-    import numpy as np
 
     project = await run_in_threadpool(_build_demo)
     return {"project": project}

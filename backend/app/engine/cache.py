@@ -195,6 +195,8 @@ def build_video_playback_data(
     video: Dict[str, Any],
     project: Dict[str, Any],
     registry: RuleRegistry,
+    offset: int = 0,
+    limit: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Return frame-by-frame detections + rule overlays for HTML5 Canvas Review Queue."""
     cache_path = video.get("cache_path")
@@ -248,12 +250,18 @@ def build_video_playback_data(
             }
         )
 
+    start_idx = max(0, int(offset or 0))
+    end_idx = (start_idx + max(1, int(limit))) if limit is not None else None
+    sliced_frames = playback_frames[start_idx:end_idx]
+
     return {
         "video_id": video["id"],
         "fps": fps,
         "width": width,
         "height": height,
         "total_frames": int(video.get("total_frames") or len(playback_frames)),
+        "offset": start_idx,
+        "has_more": end_idx is not None and end_idx < len(playback_frames),
         "rois": rois,
-        "frames": playback_frames,
+        "frames": sliced_frames,
     }

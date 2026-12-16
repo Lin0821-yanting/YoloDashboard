@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import threading
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,8 @@ from app.routers import image, projects, rules, runs, videos, ws
 async def lifespan(app: FastAPI):
     ensure_directories()
     init_db()
+    # Pre-warm torch/CUDA device inspection asynchronously so first /api/health is instant
+    threading.Thread(target=get_compute_device_info, daemon=True).start()
     yield
 
 

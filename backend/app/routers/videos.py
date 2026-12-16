@@ -2,8 +2,9 @@ import csv
 import io
 import mimetypes
 from pathlib import Path
+from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.database import get_project, get_run, get_video, list_events, list_videos
@@ -36,7 +37,11 @@ def api_get_video_events(video_id: str):
 
 
 @router.get("/api/videos/{video_id}/playback")
-def api_get_video_playback(video_id: str):
+def api_get_video_playback(
+    video_id: str,
+    offset: int = Query(default=0, ge=0),
+    limit: Optional[int] = Query(default=None, ge=1, le=50000),
+):
     video = get_video(video_id)
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
@@ -46,7 +51,7 @@ def api_get_video_playback(video_id: str):
     project = get_project(run_rec["project_id"])
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    data = build_video_playback_data(video, project, rule_registry)
+    data = build_video_playback_data(video, project, rule_registry, offset=offset, limit=limit)
     data["events"] = list_events(video_id)
     return data
 
