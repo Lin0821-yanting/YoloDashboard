@@ -17,7 +17,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.4.8");
+  const [appVersion, setAppVersion] = useState("0.5.0");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
 
   const refreshProjects = useCallback(async () => {
@@ -49,59 +49,66 @@ export default function App() {
   const selectedProject = projects.find((p) => p.id === selectedProjectId) || null;
 
   const navItems: { id: TabId; label: string; icon: React.ReactNode }[] = [
-    { id: "image", label: "影像辨識 (圖/影)", icon: <ImageIcon className="h-4 w-4" /> },
-    { id: "projects", label: "專案與來源", icon: <FolderKanban className="h-4 w-4" /> },
-    { id: "live", label: "即時辨識除錯室", icon: <Activity className="h-4 w-4" /> },
-    { id: "results", label: "結果牆與連續檢閱", icon: <Film className="h-4 w-4" /> },
+    { id: "image", label: "影像工作台", icon: <ImageIcon className="h-3.5 w-3.5" /> },
+    { id: "projects", label: "場景與規則", icon: <FolderKanban className="h-3.5 w-3.5" /> },
+    { id: "live", label: "即時監控室", icon: <Activity className="h-3.5 w-3.5" /> },
+    { id: "results", label: "結果檢閱台", icon: <Film className="h-3.5 w-3.5" /> },
   ];
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50 text-slate-900" translate="no">
-      {/* Top Navbar */}
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-2.5 shadow-sm">
+    <div className="flex h-screen flex-col bg-transparent text-zinc-900" translate="no">
+      {/* Studio Glass Top Bar */}
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-zinc-200/75 bg-white/85 px-6 backdrop-blur-md">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 font-bold text-white shadow-sm">
-            Y
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm ring-1 ring-indigo-500/30">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 text-indigo-400" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+              <circle cx="12" cy="12" r="3" fill="currentColor" />
+            </svg>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-wide text-slate-900">YoloDashboard</h1>
-              <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
-                v{appVersion}
-              </span>
-              {deviceInfo && (
-                <span
-                  title={deviceInfo.warning || `PyTorch ${deviceInfo.torch_version} · ${deviceInfo.device_name}`}
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    deviceInfo.cuda_available
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-amber-200 bg-amber-50 text-amber-800"
-                  }`}
-                >
-                  {deviceInfo.cuda_available ? `GPU: ${deviceInfo.device_name}` : "本機 CPU 模式・較慢"}
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-500">YOLO 影像辨識、即時邏輯除錯與批次檢閱平台</p>
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-[15px] font-bold tracking-tight text-zinc-900">YoloDashboard</h1>
+            <span className="font-mono text-[11px] font-medium text-zinc-400">v{appVersion}</span>
           </div>
         </div>
 
-        <nav className="flex items-center gap-1.5">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tab === item.id
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
+        {/* Centered Segmented Pill Navigation */}
+        <nav className="inline-flex items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-100/80 p-1">
+          {navItems.map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  active
+                    ? "bg-white text-zinc-900 shadow-[0_1px_3px_rgba(15,23,42,0.08)]"
+                    : "text-zinc-500 hover:text-zinc-900"
+                }`}
+              >
+                <span className={active ? "text-indigo-600" : "text-zinc-400"}>{item.icon}</span>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
+
+        {/* Right: Minimal Hardware Status Pill */}
+        <div className="flex items-center gap-2">
+          {deviceInfo && (
+            <div
+              title={deviceInfo.warning || `PyTorch ${deviceInfo.torch_version} · ${deviceInfo.device_name}`}
+              className="flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-3 py-1 text-[11px] font-medium text-zinc-600 shadow-xs"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  deviceInfo.cuda_available ? "bg-emerald-500" : "bg-amber-500"
+                }`}
+              />
+              <span>{deviceInfo.cuda_available ? deviceInfo.device_name : "CPU 模式"}</span>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Main Content */}

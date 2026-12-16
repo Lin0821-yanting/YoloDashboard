@@ -160,93 +160,93 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
       : "border-emerald-200 bg-emerald-50 text-emerald-700";
 
   return (
-    <div className="grid h-full grid-cols-12 gap-3 bg-slate-50 p-3">
+    <div className="grid h-full grid-cols-12 gap-4 p-4">
       {/* Left: Video Canvas + Controls */}
-      <div className="col-span-8 flex flex-col gap-2 overflow-hidden">
-        {/* Top toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-sm">
+      <div className="col-span-8 flex flex-col gap-3 overflow-hidden xl:col-span-9">
+        {/* Top HUD Bar */}
+        <div className="studio-panel flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-3">
-            <span className="font-semibold text-slate-800">
-              {frameData?.filename || "等待影格中..."}
+            <span className="font-semibold text-zinc-900">
+              {frameData?.filename || "等待影像中..."}
             </span>
             {frameData?.video_total && frameData.video_total > 1 && (
-              <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+              <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-700">
                 影片 {frameData.video_index}/{frameData.video_total}
               </span>
             )}
-            <span className="text-slate-500">
-              Frame {frameData?.frame_idx ?? 0}
+            <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+              #{frameData?.frame_idx ?? 0}
               {frameData?.total_frames ? ` / ${frameData.total_frames}` : ""} ·{" "}
               {frameData?.actual_fps ?? "-"} FPS
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => setShowBoxes((v) => !v)}
-              className={`flex items-center gap-1 rounded-md border px-2 py-1 font-medium ${
+              className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 showBoxes
-                  ? "border-blue-200 bg-blue-50 text-blue-700"
-                  : "border-slate-200 bg-slate-50 text-slate-500"
+                  ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                  : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
               }`}
             >
-              <Eye className="h-3.5 w-3.5" /> 偵測框
+              <Eye className="h-3 w-3" /> 偵測框
             </button>
             <button
               onClick={() => setShowRois((v) => !v)}
-              className={`rounded-md border px-2 py-1 font-medium ${
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 showRois
                   ? "border-violet-200 bg-violet-50 text-violet-700"
-                  : "border-slate-200 bg-slate-50 text-slate-500"
+                  : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
               }`}
             >
               ROI
             </button>
             <button
               onClick={() => setShowRuleOverlays((v) => !v)}
-              className={`rounded-md border px-2 py-1 font-medium ${
+              className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                 showRuleOverlays
                   ? "border-rose-200 bg-rose-50 text-rose-700"
-                  : "border-slate-200 bg-slate-50 text-slate-500"
+                  : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
               }`}
             >
               規則標註
             </button>
 
-            <div className="mx-1 h-4 w-px bg-slate-200" />
+            <div className="mx-1 h-4 w-px bg-zinc-200" />
             <input
               value={roiNameInput}
               onChange={(e) => setRoiNameInput(e.target.value)}
-              placeholder="ROI名稱"
-              className="w-20 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs text-slate-800"
+              placeholder="區域名稱"
+              className="w-20 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-800 focus:border-indigo-400 focus:bg-white focus:outline-none"
             />
             <button
               onClick={() => setDrawMode(drawMode === "polygon" ? "none" : "polygon")}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 drawMode === "polygon"
-                  ? "bg-blue-600 text-white"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  ? "bg-zinc-900 text-white"
+                  : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
               }`}
               title="點擊畫出多邊形頂點，雙擊完成"
             >
-              <Pentagon className="h-3.5 w-3.5" /> 畫區域
+              <Pentagon className="h-3 w-3" /> 畫區域
             </button>
             <button
               onClick={() => setDrawMode(drawMode === "line" ? "none" : "line")}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 drawMode === "line"
-                  ? "bg-amber-500 text-white"
-                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  ? "bg-zinc-900 text-white"
+                  : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
               }`}
               title="點擊兩點畫出越線線段"
             >
-              <Slash className="h-3.5 w-3.5" /> 畫越線
+              <Slash className="h-3 w-3" /> 畫越線
             </button>
           </div>
         </div>
 
         {drawMode !== "none" && (
-          <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs text-blue-800">
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2 text-xs text-indigo-900">
             {drawMode === "polygon"
               ? `繪製 ROI 多邊形 [${roiNameInput}]：請在下方影像點擊頂點，雙擊左鍵完成繪製。`
               : `繪製越線 [${roiNameInput}]：請在下方影像依序點擊起點與終點（2 點自動完成）。`}
@@ -254,46 +254,46 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
         )}
 
         {wsError && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700">
             {wsError}
           </div>
         )}
 
         {isFinished && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/80 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-900 shadow-xs">
             <div className="flex items-center gap-2 font-semibold">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               <span>
-                本次任務已{runStatus === "stopped" ? "手動停止" : runStatus === "failed" ? "異常結束" : "全數辨識完成"}，結果與警報區間已寫入本機資料庫。
+                本次任務已{runStatus === "stopped" ? "手動停止" : runStatus === "failed" ? "異常結束" : "全數辨識完成"}，結果已自動保存。
               </span>
             </div>
             <div className="flex items-center gap-2">
               {onOpenReview && (
                 <button
                   onClick={() => onOpenReview(runId, frameData?.video_id)}
-                  className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-700"
+                  className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 font-semibold text-white transition hover:bg-zinc-800"
                 >
-                  <Film className="h-3.5 w-3.5" /> 前往連續檢閱器確認事件
+                  <Film className="h-3.5 w-3.5" /> 前往結果檢閱台
                 </button>
               )}
               <button
                 onClick={() => onGoBatchWall(runId)}
-                className="flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-3 py-1 font-semibold text-emerald-800 hover:bg-emerald-100"
+                className="flex items-center gap-1 rounded-full border border-emerald-300/80 bg-white px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100/60"
               >
-                <LayoutGrid className="h-3.5 w-3.5" /> 批次結果牆
+                <LayoutGrid className="h-3.5 w-3.5" /> 總覽封面
               </button>
             </div>
           </div>
         )}
 
         {!isFinished && pendingTip && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+          <div className="rounded-xl border border-amber-200/80 bg-amber-50/90 px-3.5 py-1.5 text-[11px] font-medium text-amber-800">
             {pendingTip}
           </div>
         )}
 
-        {/* Video Frame + Canvas */}
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-sm">
+        {/* Obsidian Media Stage */}
+        <div className="studio-stage flex flex-1 items-center justify-center">
           {frameData?.frame_jpeg_b64 ? (
             <div className="relative max-h-full max-w-full">
               <img
@@ -315,18 +315,18 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               />
             </div>
           ) : (
-            <div className="text-xs text-slate-300">正在載入模型與讀取影像串流...</div>
+            <div className="text-xs text-zinc-400">正在載入模型與讀取影像串流...</div>
           )}
         </div>
 
-        {/* Bottom Controls */}
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-sm">
+        {/* Floating Transport Dock */}
+        <div className="studio-panel flex items-center justify-between px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2">
             {isPaused ? (
               <button
                 disabled={isFinished}
                 onClick={() => sendCmd({ action: "resume" })}
-                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Play className="h-3.5 w-3.5" /> 繼續
               </button>
@@ -334,7 +334,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               <button
                 disabled={isFinished}
                 onClick={() => sendCmd({ action: "pause" })}
-                className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 font-medium text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-1.5 font-semibold text-white shadow-sm transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Pause className="h-3.5 w-3.5" /> 暫停
               </button>
@@ -342,7 +342,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
             <button
               disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: -1 })}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
               title="上一幀（自動暫停並回退已緩存的影格）"
             >
               <ChevronLeft className="h-3.5 w-3.5" /> 上一幀
@@ -350,7 +350,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
             <button
               disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: 1 })}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
               title="下一幀（推論並推進 1 幀）"
             >
               下一幀 <ChevronRight className="h-3.5 w-3.5" />
@@ -358,23 +358,22 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
             <button
               disabled={isFinished}
               onClick={() => sendCmd({ action: "stop" })}
-              className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-medium text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50/70 px-3 py-1.5 font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Square className="h-3.5 w-3.5" /> 停止
             </button>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1">
-              <span className="text-slate-500">倍速:</span>
+            <div className="inline-flex items-center gap-0.5 rounded-full border border-zinc-200 bg-zinc-100/80 p-0.5">
               {[0.25, 0.5, 1, 2].map((r) => (
                 <button
                   key={r}
                   onClick={() => sendCmd({ action: "set_speed", rate: r })}
-                  className={`rounded px-2 py-1 font-medium ${
+                  className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-medium transition ${
                     (frameData?.speed_rate ?? 1) === r
-                      ? "bg-blue-600 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      ? "bg-white text-zinc-900 shadow-xs"
+                      : "text-zinc-500 hover:text-zinc-900"
                   }`}
                 >
                   {r}x
@@ -384,37 +383,49 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
             <button
               onClick={() => onGoBatchWall(runId)}
-              className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700"
+              className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 font-semibold text-zinc-800 transition hover:bg-zinc-50"
             >
-              <LayoutGrid className="h-3.5 w-3.5" /> 前往批次總覽牆
+              <LayoutGrid className="h-3.5 w-3.5 text-indigo-600" /> 結果檢閱台
             </button>
           </div>
         </div>
       </div>
 
       {/* Right: Logic Inspector */}
-      <div className="col-span-4 flex flex-col gap-3 overflow-hidden">
-        {/* Status Banner */}
-        <div className={`rounded-xl border px-4 py-3 shadow-sm ${levelStyle}`}>
+      <div className="col-span-4 flex flex-col gap-3 overflow-hidden xl:col-span-3">
+        {/* Live Status Card */}
+        <div className={`studio-panel border px-4 py-3 ${levelStyle}`}>
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider">
-              狀態：{level} ({runStatus})
-            </span>
-            <span className="text-xs font-medium">
-              偵測框數：{frameData?.detections?.length ?? 0}
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wide">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  level === "alert"
+                    ? "animate-pulse bg-rose-500"
+                    : level === "warn"
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+                }`}
+              />
+              <span>
+                {level === "alert" ? "觸發警報" : level === "warn" ? "規則警告" : "監控正常"} ·{" "}
+                {runStatus}
+              </span>
+            </div>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {frameData?.detections?.length ?? 0} 物件
             </span>
           </div>
         </div>
 
         {/* Rule Results & Live Param Tuning */}
-        <div className="flex flex-1 flex-col gap-2 overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-            <h3 className="text-xs font-bold text-slate-800">即時邏輯判斷面板</h3>
+        <div className="studio-panel flex flex-1 flex-col gap-2.5 overflow-y-auto p-4">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
+            <h3 className="text-xs font-bold text-zinc-900">即時規則判斷</h3>
             <button
               onClick={() => sendCmd({ action: "reload_rules" })}
-              className="flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+              className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50"
             >
-              <RefreshCw className="h-3 w-3" /> 熱重載 .py
+              <RefreshCw className="h-3 w-3 text-indigo-600" /> 重載規則
             </button>
           </div>
 
@@ -424,27 +435,36 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
             return (
               <div
                 key={rr.rule_id}
-                className={`rounded-lg border p-2.5 text-xs ${
+                className={`rounded-xl border p-3 text-xs transition ${
                   rr.triggered
-                    ? "border-rose-300 bg-rose-50/70"
-                    : "border-slate-200 bg-slate-50/70"
+                    ? "border-rose-200 bg-rose-50/50"
+                    : "border-zinc-200/80 bg-zinc-50/50"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">{rr.rule_name}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-zinc-900">{rr.rule_name}</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                       rr.triggered
-                        ? "bg-rose-600 text-white"
+                        ? "bg-rose-500/10 text-rose-700"
                         : rr.level === "warn"
-                        ? "bg-amber-500 text-white"
-                        : "bg-emerald-100 text-emerald-700"
+                        ? "bg-amber-500/10 text-amber-700"
+                        : "bg-emerald-500/10 text-emerald-700"
                     }`}
                   >
-                    {rr.triggered ? "TRIGGERED" : rr.level.toUpperCase()}
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        rr.triggered
+                          ? "bg-rose-500"
+                          : rr.level === "warn"
+                          ? "bg-amber-500"
+                          : "bg-emerald-500"
+                      }`}
+                    />
+                    {rr.triggered ? "觸發" : rr.level.toUpperCase()}
                   </span>
                 </div>
-                <p className="mt-1 text-slate-600">{rr.message}</p>
+                <p className="mt-1 text-zinc-600">{rr.message}</p>
 
                 {/* Metrics */}
                 {Object.keys(rr.metrics || {}).length > 0 && (

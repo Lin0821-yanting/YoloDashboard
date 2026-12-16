@@ -2,17 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-image: radial-gradient(
+      ellipse 80% 50% at 50% -15%,
+      rgba(99, 102, 241, 0.07),
+      transparent 70%
+    );
+  }
+}
+
+@layer components {
+  .studio-panel {
+    @apply rounded-2xl border border-zinc-200/75 bg-white/95 shadow-studio backdrop-blur-sm;
+  }
+
+  .studio-stage {
+    @apply relative overflow-hidden rounded-2xl border border-zinc-900/10 bg-[#0B0F17] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_-12px_rgba(15,23,42,0.28)];
+  }
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 3px;
+  background: rgba(113, 113, 122, 0.25);
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: rgba(113, 113, 122, 0.45);
 }

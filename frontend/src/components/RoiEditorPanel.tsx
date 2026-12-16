@@ -41,20 +41,20 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-slate-800">
-            區域 (ROI) 與越線標記 ({rois.length})
+          <span className="text-xs font-bold text-zinc-900">
+            監控區域 (ROI) 與越線標記 ({rois.length})
           </span>
           {onFetchPreview && !previewBase64 && (
             <button
               type="button"
               onClick={onFetchPreview}
               disabled={fetchingPreview}
-              className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+              className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
             >
-              {fetchingPreview ? "擷取中..." : "擷取來源畫面來畫區域"}
+              {fetchingPreview ? "擷取中..." : "擷取來源畫面"}
             </button>
           )}
         </div>
@@ -63,36 +63,36 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
           <input
             value={roiName}
             onChange={(e) => setRoiName(e.target.value)}
-            placeholder="名稱如 zone_a"
-            className="w-24 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+            placeholder="區域名稱 (zone_a)"
+            className="w-24 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-800 focus:border-indigo-400 focus:outline-none"
           />
           <button
             type="button"
             onClick={() => setDrawMode(drawMode === "polygon" ? "none" : "polygon")}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
+            className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               drawMode === "polygon"
-                ? "bg-blue-600 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                ? "bg-zinc-900 text-white"
+                : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
             }`}
           >
-            <Pentagon className="h-3.5 w-3.5" /> 畫區域
+            <Pentagon className="h-3 w-3" /> 畫區域
           </button>
           <button
             type="button"
             onClick={() => setDrawMode(drawMode === "line" ? "none" : "line")}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 font-medium ${
+            className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               drawMode === "line"
-                ? "bg-amber-500 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                ? "bg-zinc-900 text-white"
+                : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
             }`}
           >
-            <Slash className="h-3.5 w-3.5" /> 畫越線
+            <Slash className="h-3 w-3" /> 畫越線
           </button>
         </div>
       </div>
 
       {drawMode !== "none" && (
-        <div className="mb-2 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] text-blue-800">
+        <div className="mb-2.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-3 py-1.5 text-[11px] text-indigo-900">
           {drawMode === "polygon"
             ? `正在畫區域 [${roiName || "zone_a"}]：在下方畫面依序點擊多邊形頂點，雙擊左鍵完成。`
             : `正在畫越線 [${roiName || "line_1"}]：在下方畫面點擊起點與終點（2 點完成）。`}
@@ -100,7 +100,7 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
       )}
 
       {/* Interactive Drawing Canvas */}
-      <div className="relative flex items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-900">
+      <div className="studio-stage flex items-center justify-center rounded-xl">
         {previewBase64 ? (
           <div className="relative inline-block">
             <img

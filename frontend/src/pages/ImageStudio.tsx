@@ -676,11 +676,11 @@ export const ImageStudio: React.FC = () => {
   }, [zoomFocus, selectedDetection, currentSummary]);
 
   return (
-    <div className="grid h-full grid-cols-12 gap-3 bg-slate-50 p-3">
+    <div className="grid h-full grid-cols-12 gap-4 p-4">
       {/* Left: Media Upload + Model Selection + Drag-and-Drop Image Processing */}
       <div className="col-span-4 flex flex-col gap-2.5 overflow-y-auto pr-0.5">
         {/* 1. Media Source Card (Images Batch / Video Live) */}
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
           <div className="mb-2.5 flex items-center justify-between">
             <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
               <Upload className="h-3.5 w-3.5 text-blue-600" /> 1. 媒體來源（支援多圖 / 影片）
@@ -855,7 +855,7 @@ export const ImageStudio: React.FC = () => {
                         height: v.videoHeight || 0,
                       });
                     }}
-                    className="h-24 w-full rounded bg-slate-900 object-contain"
+                    className="h-24 w-full rounded bg-[#0B0F17] object-contain"
                   />
                 </div>
               )}
@@ -877,7 +877,7 @@ export const ImageStudio: React.FC = () => {
         </div>
 
         {/* 2. Model Selection Card */}
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
               <Layers className="h-3.5 w-3.5 text-blue-600" /> 2. 模型與任務（det / seg）
@@ -1036,7 +1036,7 @@ export const ImageStudio: React.FC = () => {
         </div>
 
         {/* 3. Drag-and-Drop Image Processing Pipeline */}
-        <div className="flex flex-1 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="flex flex-1 flex-col rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
               <Sliders className="h-3.5 w-3.5 text-blue-600" /> 3. 影像前處理（可拖拉排序）
@@ -1306,41 +1306,41 @@ export const ImageStudio: React.FC = () => {
       {/* Center: Upgraded Rich Output Switcher + Visual Canvas / Multi-Image Grid */}
       <div className="col-span-5 flex flex-col gap-2.5 overflow-hidden">
         {/* Redesigned Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/75 bg-white/95 px-3 py-2 shadow-sm">
           {/* Segmented View Switcher */}
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs">
+          <div className="inline-flex rounded-full border border-zinc-200/80 bg-zinc-100/80 p-0.5 text-xs">
             <button
               onClick={() => setViewMode("annotated")}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              className={`flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition ${
                 viewMode === "annotated"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Scan className="h-3.5 w-3.5" /> 辨識結果
+              <Scan className="h-3.5 w-3.5 text-indigo-600" /> 辨識結果
             </button>
             <button
               onClick={() => setViewMode("preprocessed")}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              className={`flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition ${
                 viewMode === "preprocessed"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Wand2 className="h-3.5 w-3.5" /> 前處理
+              <Wand2 className="h-3.5 w-3.5 text-indigo-600" /> 前處理
             </button>
             <button
               onClick={() => setViewMode("compare")}
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+              className={`flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition ${
                 viewMode === "compare"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Columns className="h-3.5 w-3.5" /> 三圖對比
+              <Columns className="h-3.5 w-3.5 text-indigo-600" /> 三圖對比
             </button>
             {mediaTab === "video" && videoSummary && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
             <h3 className="mb-2 text-xs font-bold text-slate-800">
               全片辨識統計（共 {videoSummary.processed_frames} 幀）
             </h3>
@@ -1473,7 +1473,7 @@ export const ImageStudio: React.FC = () => {
         )}
 
         {/* Main Viewer Area */}
-        <div className="flex flex-1 flex-col overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="flex flex-1 flex-col overflow-auto rounded-2xl border border-zinc-200/75 bg-white/95 p-3 shadow-sm">
           {mediaTab === "images" ? (
             imageQueue.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-slate-400">
@@ -1594,7 +1594,7 @@ export const ImageStudio: React.FC = () => {
                             isActive ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200"
                           }`}
                         >
-                          <div className="relative aspect-video bg-slate-900">
+                          <div className="relative aspect-video bg-[#0B0F17]">
                             <img
                               src={thumb}
                               alt={item.file.name}
@@ -1602,7 +1602,7 @@ export const ImageStudio: React.FC = () => {
                             />
                             <div className="absolute left-2 top-2">
                               {gridLayer === "preprocessed" && item.preprocessedB64 && (
-                                <span className="rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                <span className="rounded bg-[#0B0F17]/75 px-1.5 py-0.5 text-[10px] font-medium text-white">
                                   已前處理
                                 </span>
                               )}
@@ -1788,7 +1788,7 @@ export const ImageStudio: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-900">
+              <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-[#0B0F17]">
                 <div className="relative inline-block" style={zoomTransformStyle}>
                   <img
                     src={api.quickVideoFrameUrl(
@@ -1810,7 +1810,7 @@ export const ImageStudio: React.FC = () => {
             )
           ) : !videoFrame ? (
             videoPreviewUrl && videoState !== "starting" ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg bg-slate-900 p-2">
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-lg bg-[#0B0F17] p-2">
                 <video
                   src={videoPreviewUrl}
                   controls
@@ -1874,7 +1874,7 @@ export const ImageStudio: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-slate-900">
+            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-[#0B0F17]">
               <div className="relative inline-block" style={zoomTransformStyle}>
                 <img
                   src={`data:image/jpeg;base64,${
@@ -1898,7 +1898,7 @@ export const ImageStudio: React.FC = () => {
 
         {/* Live Video Timeline & Controls Bar (Streaming OR Completed Replay) */}
         {mediaTab === "video" && isVideoReplayReady && videoSummary && activeReplayFrame ? (
-          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-sm">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white/95 px-3.5 py-2.5 text-xs shadow-sm">
             {/* Interactive Replay Timeline Scrubber */}
             <div className="mb-2">
               <div className="mb-1 flex items-center justify-between text-[11px] text-slate-600">
@@ -1983,7 +1983,7 @@ export const ImageStudio: React.FC = () => {
         ) : (
           mediaTab === "video" &&
           videoFrame && (
-            <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-sm">
+            <div className="rounded-2xl border border-zinc-200/75 bg-white/95 px-3.5 py-2.5 text-xs shadow-sm">
               {/* Live Progress Timeline & ETA */}
               <div className="mb-2">
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -2061,7 +2061,7 @@ export const ImageStudio: React.FC = () => {
       {/* Right: Summary & Detections Table */}
       <div className="col-span-3 flex flex-col gap-3 overflow-hidden">
         {mediaTab === "video" && videoSummary && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
             <h3 className="mb-2 text-xs font-bold text-slate-800">
               全片辨識統計（共 {videoSummary.processed_frames} 幀）
             </h3>
@@ -2085,7 +2085,7 @@ export const ImageStudio: React.FC = () => {
         )}
 
         {mediaTab === "images" && imageQueue.length > 1 && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
             <h3 className="mb-2 text-xs font-bold text-slate-800">
               全批次彙總（{batchSummary.completedCount}/{batchSummary.totalCount} 張已完成）
             </h3>
@@ -2108,7 +2108,7 @@ export const ImageStudio: React.FC = () => {
           </div>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
           <h3 className="mb-2.5 text-xs font-bold text-slate-800">
             {mediaTab === "video" ? "目前影格摘要" : "目前圖片摘要"}
           </h3>
@@ -2172,7 +2172,7 @@ export const ImageStudio: React.FC = () => {
           )}
         </div>
 
-        <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-zinc-200/75 bg-white/95 p-3.5 shadow-sm">
           <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
             <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
               <Crosshair className="h-3.5 w-3.5 text-amber-500" />

@@ -393,40 +393,40 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const currentTemplate = PROJECT_TEMPLATES.find((t) => t.id === selectedTemplateId) || PROJECT_TEMPLATES[0];
 
   return (
-    <div className="flex h-full flex-col gap-3 bg-slate-50 p-3.5">
-      {/* Top Mode & Quick Actions Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+    <div className="flex h-full flex-col gap-3.5 p-4">
+      {/* Top Mode & Quick Actions Ribbon */}
+      <div className="studio-panel flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs">
+          <div className="inline-flex rounded-full border border-zinc-200/80 bg-zinc-100/80 p-0.5 text-xs">
             <button
               onClick={() => {
                 setUiMode("wizard");
                 setIsCreating(true);
                 setWizardStep(1);
               }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1 font-semibold transition ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
                 uiMode === "wizard"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Wand2 className="h-3.5 w-3.5" /> 新手引導精靈
+              <Wand2 className="h-3.5 w-3.5 text-indigo-600" /> 引導精靈
             </button>
             <button
               onClick={() => setUiMode("pro")}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1 font-semibold transition ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
                 uiMode === "pro"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <Wrench className="h-3.5 w-3.5" /> 專家工作台
+              <Wrench className="h-3.5 w-3.5 text-indigo-600" /> 專家模式
             </button>
           </div>
-          <span className="text-xs text-slate-500">
+          <span className="hidden text-xs text-zinc-500 lg:inline">
             {uiMode === "wizard"
-              ? "3 步驟輕鬆完成場景設定、框選警戒區與即時辨識"
-              : "高密度工作台：管理多組專案、檢查模型類別、預檢並調校規則參數"}
+              ? "3 步驟設定場景、圈選監控區並啟動"
+              : "多專案管理、模型檢查、ROI 與邏輯調校"}
           </span>
         </div>
 
@@ -434,38 +434,37 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           <button
             type="button"
             onClick={() => setShowFlowGuide((v) => !v)}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-medium transition ${
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-medium transition ${
               showFlowGuide
-                ? "border-blue-300 bg-blue-50 text-blue-700"
-                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
             }`}
           >
-            <HelpCircle className="h-3.5 w-3.5" />
-            ROI 與規則怎麼運作？
+            <HelpCircle className="h-3.5 w-3.5 text-indigo-600" />
+            <span>運作原理</span>
           </button>
 
           <button
             type="button"
             onClick={handleCreateDemo}
             disabled={creatingDemo}
-            className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-            title="自動產生測試影片與完整設定，5 秒體驗全部流程"
+            className="flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-700 transition hover:bg-emerald-500/15 disabled:opacity-50"
+            title="自動產生含真實人物的測試影片，5 秒體驗警報觸發流程"
           >
             <Rocket className="h-3.5 w-3.5" />
-            {creatingDemo ? "建立範例中..." : "一鍵建立範例專案"}
+            <span>{creatingDemo ? "建立中..." : "一鍵範例體驗"}</span>
           </button>
 
-          <span className="text-slate-500">快速套用範本：</span>
           <select
             value=""
             onChange={(e) => {
               const tpl = PROJECT_TEMPLATES.find((t) => t.id === e.target.value);
               if (tpl) applyTemplate(tpl, true);
             }}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700"
+            className="rounded-full border border-zinc-200 bg-zinc-50/90 px-3 py-1.5 text-xs font-medium text-zinc-700 transition focus:border-indigo-400 focus:bg-white focus:outline-none"
           >
             <option value="" disabled>
-              選擇應用場景範本...
+              套用場景範本...
             </option>
             {PROJECT_TEMPLATES.map((t) => (
               <option key={t.id} value={t.id}>
@@ -476,73 +475,60 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         </div>
       </div>
 
-      {/* Collapsible 30s Workflow & Compute Device Guide */}
+      {/* Collapsible 30s Workflow Guide */}
       {showFlowGuide && (
-        <div className="rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50/90 to-indigo-50/70 p-3.5 text-xs shadow-sm">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-bold text-blue-900">
-              30 秒看懂本平台核心架構：ROI 警戒區 × 規則邏輯 × 事件確認流程
+        <div className="studio-panel border-indigo-200/70 bg-gradient-to-r from-indigo-50/60 via-white to-white p-4 text-xs">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="font-bold text-zinc-900">
+              30 秒看懂核心架構：YOLO 偵測 × ROI 區域 × 規則邏輯 × 事件檢閱
             </span>
             <button
               onClick={() => setShowFlowGuide(false)}
-              className="rounded px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
             >
-              收合說明
+              收合
             </button>
           </div>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
-            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
-              <div className="font-bold text-slate-800">1. YOLO 模型（找物件）</div>
-              <p className="mt-1 text-[11px] text-slate-600">
-                負責在每一幀找出物件框（例如 <code>person</code>、<code>car</code>）並賦予追蹤 ID，本機預設推論於{" "}
-                <code>{deviceInfo?.device_name || "本機電腦"}</code>。
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
+            <div className="rounded-xl border border-zinc-200/80 bg-white p-3">
+              <div className="font-bold text-zinc-900">1. AI 偵測（找物件）</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-600">
+                在每幀找出目標物件（如 <code>person</code>）並維持追蹤 ID，目前推論裝置為{" "}
+                <code>{deviceInfo?.device_name || "CPU"}</code>。
               </p>
             </div>
-            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
-              <div className="font-bold text-slate-800">2. ROI 區域 / 越線（設範圍）</div>
-              <p className="mt-1 text-[11px] text-slate-600">
-                在預覽圖上畫多邊形 <code>zone_a</code> 或虛擬越線 <code>line_1</code>，告訴規則「只需監視畫面中的哪個禁區或門線」。
+            <div className="rounded-xl border border-zinc-200/80 bg-white p-3">
+              <div className="font-bold text-zinc-900">2. ROI / 越線（設範圍）</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-600">
+                於畫布框出禁區 <code>zone_a</code> 或越線 <code>line_1</code>，聚焦真正需要監視的畫面位置。
               </p>
             </div>
-            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
-              <div className="font-bold text-slate-800">3. 規則 Rule（寫判斷條件）</div>
-              <p className="mt-1 text-[11px] text-slate-600">
-                右側勾選內建或自訂 Python 規則，例如「<code>person</code> 進入 <code>zone_a</code> 停留超過 1.5 秒」才算異常警報，可即時調整參數熱重載。
+            <div className="rounded-xl border border-zinc-200/80 bg-white p-3">
+              <div className="font-bold text-zinc-900">3. 規則邏輯（設條件）</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-600">
+                指定如「進入禁區超過 1.5 秒」才發警報，可隨時微調參數或編寫自訂 <code>.py</code> 規則。
               </p>
             </div>
-            <div className="rounded-lg border border-blue-100 bg-white p-2.5">
-              <div className="font-bold text-slate-800">4. 事件確認與資料保存</div>
-              <p className="mt-1 text-[11px] text-slate-600">
-                結果全部儲存在本機 <code>YoloDashboard/data/</code>（資料庫與每幀快取）。異常事件可在「即時除錯室右側日誌」、「批次結果牆」及「連續檢閱器」紅點時間軸檢視。
+            <div className="rounded-xl border border-zinc-200/80 bg-white p-3">
+              <div className="font-bold text-zinc-900">4. 本機保存與快速檢閱</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-zinc-600">
+                全部存於本機 <code>YoloDashboard/data/</code>，結束後在「結果檢閱台」一鍵過濾異常並跳播精華片段。
               </p>
             </div>
-          </div>
-        </div>
-      )}
-
-      {deviceInfo && !deviceInfo.cuda_available && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>
-              <strong>本機目前以 CPU 執行推論</strong>（PyTorch {deviceInfo.torch_version} 未啟用 CUDA）：建議在下方選擇{" "}
-              <code className="rounded bg-amber-100 px-1">yolo11n.pt</code>、將<strong>推理解析度</strong>調為{" "}
-              <code className="rounded bg-amber-100 px-1">320 / 480</code> 或開啟<strong>跳幀加速 (2~3x)</strong>，速度可提升數倍。
-            </span>
           </div>
         </div>
       )}
 
       {/* Main Body */}
       {uiMode === "wizard" ? (
-        <div className="flex flex-1 flex-col gap-3 overflow-hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="studio-panel flex flex-1 flex-col gap-3 overflow-hidden p-5">
           {/* Wizard Stepper */}
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-3 text-xs">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+            <div className="flex items-center gap-2 text-xs">
               {[
-                { step: 1, label: "1. 選擇應用場景" },
-                { step: 2, label: "2. 選擇影片與模型" },
-                { step: 3, label: "3. 畫區域與啟動" },
+                { step: 1, label: "1. 選擇場景" },
+                { step: 2, label: "2. 影片與模型" },
+                { step: 3, label: "3. 框選區域與啟動" },
               ].map((s) => (
                 <button
                   key={s.step}
@@ -552,10 +538,10 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   }}
                   className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-semibold transition ${
                     wizardStep === s.step
-                      ? "bg-blue-600 text-white shadow-sm"
+                      ? "bg-zinc-900 text-white shadow-xs"
                       : wizardStep > s.step
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      : "bg-slate-100 text-slate-500"
+                      ? "border border-emerald-200 bg-emerald-500/10 text-emerald-700"
+                      : "bg-zinc-100 text-zinc-500"
                   }`}
                 >
                   {s.label}
@@ -569,9 +555,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   setIsCreating(false);
                   setUiMode("pro");
                 }}
-                className="text-xs font-medium text-blue-600 hover:underline"
+                className="text-xs font-semibold text-indigo-600 hover:underline"
               >
-                切換回現有專案 ({projects.length}) →
+                返回專家模式 ({projects.length}) →
               </button>
             )}
           </div>
@@ -1003,9 +989,11 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         /* Pro Workbench (3-column) */
         <div className="grid flex-1 grid-cols-12 gap-4 overflow-hidden">
           {/* Left: Project list */}
-          <div className="col-span-3 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-            <div className="mb-2.5 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-800">專案清單 ({projects.length})</h2>
+          <div className="studio-panel col-span-3 flex flex-col overflow-hidden p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-bold tracking-tight text-zinc-900">
+                場景專案 ({projects.length})
+              </h2>
               <button
                 onClick={() => {
                   setIsCreating(true);
@@ -1018,23 +1006,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   setPreflight(null);
                   setModelInfo(null);
                 }}
-                className="flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-blue-700"
+                className="flex items-center gap-1 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800"
               >
-                <Plus className="h-3.5 w-3.5" /> 新增專案
+                <Plus className="h-3.5 w-3.5" /> 新增
               </button>
             </div>
 
-            <div className="relative mb-2.5">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 value={projectSearch}
                 onChange={(e) => setProjectSearch(e.target.value)}
-                placeholder="搜尋專案、模型或路徑..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+                placeholder="搜尋場景、模型或路徑..."
+                className="w-full rounded-full border border-zinc-200/80 bg-zinc-50/80 py-1.5 pl-8 pr-3 text-xs text-zinc-800 transition focus:border-indigo-400 focus:bg-white focus:outline-none"
               />
             </div>
 
-            <div className="flex-1 space-y-2 overflow-y-auto">
+            <div className="flex-1 space-y-2 overflow-y-auto pr-0.5">
               {filteredProjects.map((p) => {
                 const active = !isCreating && p.id === selectedProjectId;
                 return (
@@ -1044,14 +1032,14 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                       setIsCreating(false);
                       onSelectProject(p.id);
                     }}
-                    className={`cursor-pointer rounded-lg border p-3 transition ${
+                    className={`cursor-pointer rounded-xl border p-3 transition ${
                       active
-                        ? "border-blue-500 bg-blue-50/70 shadow-sm"
-                        : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                        ? "border-indigo-500/80 bg-indigo-50/50 shadow-xs"
+                        : "border-zinc-200/70 bg-white hover:border-zinc-300 hover:bg-zinc-50/70"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="truncate font-semibold text-slate-800">{p.name}</span>
+                      <span className="truncate font-semibold text-zinc-900">{p.name}</span>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           onClick={async (e) => {
@@ -1060,7 +1048,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                             await onRefreshProjects();
                             onSelectProject(res.project.id);
                           }}
-                          className="text-slate-400 hover:text-blue-600"
+                          className="text-zinc-400 hover:text-indigo-600"
                           title="複製專案"
                         >
                           <Copy className="h-3.5 w-3.5" />
@@ -1071,22 +1059,22 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                             await api.deleteProject(p.id);
                             await onRefreshProjects();
                           }}
-                          className="text-slate-400 hover:text-rose-600"
+                          className="text-zinc-400 hover:text-rose-600"
                           title="刪除專案"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>
-                    <div className="mt-1 truncate text-xs text-slate-500">
+                    <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
                       {p.source_type}: {p.source_uri || "(未設定)"}
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
-                      <span className="font-medium text-blue-600">
-                        規則 {(p.rules || []).filter((r) => r.enabled).length} 條 · ROI {(p.rois || []).length}
+                    <div className="mt-2 flex items-center justify-between gap-1 text-[11px]">
+                      <span className="font-semibold text-indigo-600">
+                        {(p.rules || []).filter((r) => r.enabled).length} 規則 · {(p.rois || []).length} ROI
                       </span>
                       <span
-                        className="max-w-[110px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                        className="max-w-[110px] truncate rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-600"
                         title={p.model_path}
                       >
                         {p.model_path.split(/[\\/]/).pop()}
@@ -1096,9 +1084,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                 );
               })}
               {filteredProjects.length === 0 && (
-                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 p-6 text-center text-xs text-zinc-500">
                   {projects.length === 0
-                    ? "尚未建立專案，可切換「新手引導精靈」快速建立，或於右側直接設定。"
+                    ? "尚未建立專案，可切換「引導精靈」快速建立。"
                     : "找不到符合條件的專案"}
                 </div>
               )}
@@ -1106,33 +1094,35 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           </div>
 
           {/* Middle: Project config + Model Inspector + Inline ROI Editor + Preflight */}
-          <div className="col-span-5 flex flex-col gap-3.5 overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-900">
-                {isCreating || !selectedProject ? "建立新專案" : `編輯專案：${selectedProject.name}`}
+          <div className="studio-panel col-span-5 flex flex-col gap-3.5 overflow-y-auto p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
+              <h2 className="text-sm font-bold tracking-tight text-zinc-900">
+                {isCreating || !selectedProject ? "新建監控場景" : selectedProject.name}
               </h2>
               <div className="flex gap-2">
                 <button
                   onClick={() => handlePreflight(true)}
                   disabled={runningPreflight}
-                  className="flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                  className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {runningPreflight ? "健檢中..." : "一鍵預檢"}
+                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>{runningPreflight ? "預檢中..." : "預檢"}</span>
                 </button>
                 <button
                   onClick={handleSave}
                   disabled={saving}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-50"
                 >
-                  <Save className="h-3.5 w-3.5" /> {saving ? "儲存中..." : "儲存"}
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{saving ? "儲存..." : "儲存"}</span>
                 </button>
                 <button
                   onClick={handleStart}
                   disabled={starting}
-                  className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  <Play className="h-3.5 w-3.5" /> {starting ? "啟動中..." : "開始即時辨識"}
+                  <Play className="h-3.5 w-3.5" />
+                  <span>{starting ? "啟動中..." : "開始辨識"}</span>
                 </button>
               </div>
             </div>
@@ -1573,24 +1563,24 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           </div>
 
           {/* Right: Rule Engine Selector */}
-          <div className="col-span-4 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <div className="studio-panel col-span-4 flex flex-col overflow-hidden p-4">
+            <div className="mb-3 flex items-center justify-between border-b border-zinc-100 pb-2.5">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">判斷邏輯規則庫</h2>
-                <p className="text-[11px] text-slate-500">自訂腳本目錄：{rulesDir || "rules/"}</p>
+                <h2 className="text-sm font-bold tracking-tight text-zinc-900">判斷規則庫</h2>
+                <p className="font-mono text-[11px] text-zinc-400">{rulesDir || "rules/"}</p>
               </div>
               <div className="flex gap-1.5">
                 <button
                   onClick={() => setRuleEditorOpen(true)}
-                  className="flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-100"
+                  className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50"
                 >
-                  <Code2 className="h-3.5 w-3.5" /> 線上編輯 .py
+                  <Code2 className="h-3.5 w-3.5 text-indigo-600" /> 編輯 .py
                 </button>
                 <button
                   onClick={handleReloadRules}
-                  className="flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                  className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> 熱重載
+                  <RefreshCw className="h-3.5 w-3.5 text-indigo-600" /> 重載
                 </button>
               </div>
             </div>

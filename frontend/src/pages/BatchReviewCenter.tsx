@@ -517,15 +517,15 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   };
 
   return (
-    <div className="flex h-full flex-col gap-3 bg-slate-50 p-3.5" translate="no">
-      {/* Shared Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+    <div className="flex h-full flex-col gap-3.5 p-4" translate="no">
+      {/* Shared Top Control Ribbon */}
+      <div className="studio-panel flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-semibold text-slate-700">執行批次：</span>
+          <span className="text-xs font-semibold text-zinc-500">批次</span>
           <select
             value={selectedRunId || ""}
             onChange={(e) => onSelectRunId(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+            className="rounded-full border border-zinc-200/90 bg-zinc-50/80 px-3 py-1.5 font-mono text-[11px] text-zinc-800 transition focus:border-indigo-400 focus:bg-white focus:outline-none"
           >
             {runs.length === 0 && <option value="">尚無執行紀錄</option>}
             {runs.map((r) => (
@@ -537,62 +537,64 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
 
           <button
             onClick={() => setOnlyAlerts((v) => !v)}
-            title="【影片清單過濾】隱藏所有 PASS 正常影片，左側清單／封面牆僅顯示有觸發事件的影片"
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            title="【影片清單過濾】隱藏正常影片，左側清單／封面牆僅顯示有觸發事件的影片"
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
               onlyAlerts
-                ? "border-rose-300 bg-rose-50 text-rose-700"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                ? "border-rose-200 bg-rose-500/10 text-rose-700"
+                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
             }`}
           >
-            <Filter className="h-3.5 w-3.5" />
-            <span>{onlyAlerts ? "只看異常影片（篩選中）" : "只看異常影片"}</span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${onlyAlerts ? "bg-rose-500" : "bg-zinc-400"}`}
+            />
+            <span>{onlyAlerts ? "僅異常影片" : "只看異常影片"}</span>
           </button>
 
-          <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
-            共 {stats.totalVideos} 部 · {stats.alertVideos} 部異常 · {stats.totalAlerts} 筆事件
+          <span className="rounded-full bg-zinc-100/90 px-3 py-1 font-mono text-[11px] font-medium tabular-nums text-zinc-600">
+            {stats.totalVideos} 部 · {stats.alertVideos} 異常 · {stats.totalAlerts} 事件
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+          <div className="inline-flex rounded-full border border-zinc-200/80 bg-zinc-100/80 p-0.5 text-xs">
             <button
               onClick={() => setViewMode("split")}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
                 viewMode === "split"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <SplitSquareHorizontal className="h-3.5 w-3.5" />
+              <SplitSquareHorizontal className="h-3.5 w-3.5 text-indigo-600" />
               <span>檢閱播放</span>
             </button>
             <button
               onClick={() => setViewMode("wall")}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold transition ${
                 viewMode === "wall"
-                  ? "bg-white text-blue-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-zinc-900 shadow-xs"
+                  : "text-zinc-500 hover:text-zinc-900"
               }`}
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              <span>總覽封面牆</span>
+              <LayoutGrid className="h-3.5 w-3.5 text-indigo-600" />
+              <span>總覽封面</span>
             </button>
           </div>
 
           <button
             onClick={handleRecompute}
             disabled={!selectedRunId || recomputing}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-45"
             title="修改規則參數後不用重跑 YOLO，直接讀取快取秒速重新判定所有影片"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${recomputing ? "animate-spin" : ""}`} />
-            <span>{recomputing ? "快取重算中..." : "改邏輯免重跑重算"}</span>
+            <span>{recomputing ? "快取重算中..." : "邏輯重算"}</span>
           </button>
 
           {selectedRunId && (
             <a
               href={api.exportRunCsvUrl(selectedRunId)}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50"
             >
               <Download className="h-3.5 w-3.5" />
               <span>匯出 CSV</span>
@@ -602,21 +604,21 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       </div>
 
       {bannerMsg && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-medium text-blue-800">
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-4 py-2 text-xs font-medium text-indigo-900">
           {bannerMsg}
         </div>
       )}
 
       {/* Main Workspace */}
       {!selectedRunId ? (
-        <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-sm text-slate-500">
-          尚無執行批次，請先到「專案與來源」建立或執行一次辨識任務。
+        <div className="studio-panel flex flex-1 items-center justify-center border-dashed text-sm text-zinc-500">
+          尚無執行批次，請先到「場景與規則」建立或執行一次辨識任務。
         </div>
       ) : viewMode === "wall" ? (
         /* Fullscreen Thumbnail Wall */
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto pr-0.5">
           {videos.length === 0 ? (
-            <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white text-sm text-slate-500">
+            <div className="studio-panel flex h-64 items-center justify-center border-dashed text-sm text-zinc-500">
               {onlyAlerts ? "此批次沒有異常觸發影片" : "此批次尚無影片紀錄"}
             </div>
           ) : (
@@ -630,44 +632,40 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                       setCurrentVideoId(v.id);
                       setViewMode("split");
                     }}
-                    className={`group cursor-pointer overflow-hidden rounded-xl border bg-white shadow-sm transition hover:shadow-md ${
-                      hasAlert
-                        ? "border-rose-300 hover:border-rose-400"
-                        : "border-slate-200 hover:border-blue-400"
-                    }`}
+                    className="group studio-panel cursor-pointer overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-studio-hover"
                   >
-                    <div className="relative aspect-video bg-slate-900">
+                    <div className="relative aspect-video bg-[#0B0F17]">
                       <img
                         src={api.videoThumbnailUrl(v.id)}
                         alt={v.filename}
-                        className="h-full w-full object-cover opacity-95 transition group-hover:opacity-100"
+                        className="h-full w-full object-cover opacity-95 transition duration-300 group-hover:scale-[1.02] group-hover:opacity-100"
                         onError={(e) => {
                           (e.currentTarget as HTMLImageElement).style.display = "none";
                         }}
                       />
-                      <div className="absolute right-2 top-2">
+                      <div className="absolute right-2.5 top-2.5">
                         {hasAlert ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow">
-                            <AlertCircle className="h-3 w-3" />
-                            <span>ALERT {v.alert_count}</span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900/80 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-md">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                            <span>異常 {v.alert_count}</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white shadow">
-                            <CheckCircle2 className="h-3 w-3" />
-                            <span>PASS</span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900/75 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-100 backdrop-blur-md">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                            <span>正常</span>
                           </span>
                         )}
                       </div>
-                      <div className="absolute inset-0 flex items-center justify-center bg-slate-900/35 opacity-0 transition group-hover:opacity-100">
-                        <span className="flex items-center gap-1 rounded-full bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow">
-                          <Play className="h-3.5 w-3.5" />
-                          <span>點此進入檢閱</span>
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 backdrop-blur-[1px] transition group-hover:opacity-100">
+                        <span className="flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-zinc-900 shadow-lg">
+                          <Play className="h-3.5 w-3.5 text-indigo-600" />
+                          <span>進入檢閱</span>
                         </span>
                       </div>
                     </div>
-                    <div className="p-3">
-                      <div className="truncate text-sm font-semibold text-slate-800">{v.filename}</div>
-                      <div className="mt-1 flex justify-between text-[11px] text-slate-500">
+                    <div className="p-3.5">
+                      <div className="truncate text-sm font-semibold text-zinc-900">{v.filename}</div>
+                      <div className="mt-1 flex justify-between font-mono text-[11px] tabular-nums text-zinc-400">
                         <span>{v.total_frames} 幀 · {v.fps.toFixed(1)} FPS</span>
                         <span>{v.status}</span>
                       </div>
@@ -679,22 +677,22 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           )}
         </div>
       ) : (
-        /* Unified Split Reviewer: Left Thumbnail Video List + Right Video & Timeline Player */
-        <div className="grid flex-1 grid-cols-12 gap-3 overflow-hidden">
-          {/* Left Column: Batch Video Thumbnail List + 本片觸發區間 */}
-          <div className="col-span-4 flex flex-col gap-3 overflow-hidden lg:col-span-3">
+        /* Unified Split Reviewer: Left Thumbnail Video List + Right Cinema Stage */
+        <div className="grid flex-1 grid-cols-12 gap-4 overflow-hidden">
+          {/* Left Column: Batch Video List + Event Intervals */}
+          <div className="col-span-4 flex flex-col gap-3.5 overflow-hidden lg:col-span-3">
             {/* Video List with Thumbnails */}
-            <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-              <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
-                <h3 className="text-xs font-bold text-slate-800">
-                  影片結果清單 ({videos.length})
+            <div className="studio-panel flex flex-1 flex-col overflow-hidden p-3.5">
+              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-100 pb-2">
+                <h3 className="text-xs font-bold tracking-tight text-zinc-900">
+                  影片清單 ({videos.length})
                 </h3>
-                <span className="text-[10px] text-slate-400">點卡片直接播放檢閱</span>
+                <span className="text-[11px] text-zinc-400">點擊切換</span>
               </div>
 
               <div className="flex-1 space-y-2 overflow-y-auto pr-0.5">
                 {videos.length === 0 && (
-                  <p className="py-6 text-center text-xs text-slate-400">
+                  <p className="py-6 text-center text-xs text-zinc-400">
                     {onlyAlerts ? "此批次沒有異常觸發影片" : "此批次尚無影片"}
                   </p>
                 )}
@@ -705,13 +703,13 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     <div
                       key={v.id}
                       onClick={() => setCurrentVideoId(v.id)}
-                      className={`flex cursor-pointer items-center gap-2.5 rounded-lg border p-1.5 text-xs transition ${
+                      className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2 text-xs transition ${
                         active
-                          ? "border-blue-500 bg-blue-50/80 ring-1 ring-blue-200"
-                          : "border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-white"
+                          ? "border-indigo-500/80 bg-indigo-50/60 shadow-xs"
+                          : "border-zinc-200/70 bg-zinc-50/40 hover:border-zinc-300 hover:bg-white"
                       }`}
                     >
-                      <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded bg-slate-900">
+                      <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17]">
                         <img
                           src={api.videoThumbnailUrl(v.id)}
                           alt={v.filename}
@@ -722,19 +720,24 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold text-slate-800">{v.filename}</div>
-                        <div className="mt-1 flex items-center justify-between gap-1">
-                          <span className="text-[10px] text-slate-500">
+                        <div className="truncate font-semibold text-zinc-900">{v.filename}</div>
+                        <div className="mt-1.5 flex items-center justify-between gap-1">
+                          <span className="font-mono text-[10px] tabular-nums text-zinc-400">
                             {v.total_frames} 幀
                           </span>
                           <span
-                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                               hasAlert
-                                ? "bg-rose-600 text-white"
-                                : "bg-emerald-100 text-emerald-700"
+                                ? "bg-rose-500/10 text-rose-700"
+                                : "bg-emerald-500/10 text-emerald-700"
                             }`}
                           >
-                            {hasAlert ? `ALERT ${v.alert_count}` : "PASS"}
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                hasAlert ? "bg-rose-500" : "bg-emerald-500"
+                              }`}
+                            />
+                            <span>{hasAlert ? `異常 ${v.alert_count}` : "正常"}</span>
                           </span>
                         </div>
                       </div>
@@ -745,12 +748,12 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
             </div>
 
             {/* Event Intervals of Active Video */}
-            <div className="flex h-60 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-              <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
-                <h3 className="text-xs font-bold text-slate-800">
-                  本片觸發區間 ({sortedEvents.length})
+            <div className="studio-panel flex h-60 flex-col overflow-hidden p-3.5">
+              <div className="mb-2.5 flex items-center justify-between border-b border-zinc-100 pb-2">
+                <h3 className="text-xs font-bold tracking-tight text-zinc-900">
+                  觸發事件區間 ({sortedEvents.length})
                 </h3>
-                <span className="text-[10px] text-slate-400">點擊即跳至該事件</span>
+                <span className="text-[11px] text-zinc-400">點擊跳轉</span>
               </div>
               <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
                 {sortedEvents.map((ev, idx) => {
@@ -762,46 +765,45 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                         setActiveEventIdx(idx);
                         seekTo(Math.max(0, ev.start_sec - PRE_ROLL_SEC));
                       }}
-                      className={`cursor-pointer rounded-md border p-2 transition ${
+                      className={`cursor-pointer rounded-xl border p-2.5 transition ${
                         selected
-                          ? "border-rose-400 bg-rose-50"
-                          : "border-slate-200 bg-slate-50 hover:border-rose-300 hover:bg-rose-50/40"
+                          ? "border-rose-300 bg-rose-50/70"
+                          : "border-zinc-200/70 bg-zinc-50/50 hover:border-rose-200 hover:bg-rose-50/40"
                       }`}
                     >
-                      <div className="flex justify-between font-mono font-semibold text-rose-600">
+                      <div className="flex justify-between font-mono font-semibold tabular-nums text-rose-600">
                         <span>
                           #{idx + 1} · {ev.start_sec.toFixed(1)}s ~ {ev.end_sec.toFixed(1)}s
                         </span>
-                        <span>
+                        <span className="text-zinc-400">
                           #{ev.start_frame}-{ev.end_frame}
                         </span>
                       </div>
-                      <div className="mt-0.5 font-medium text-slate-800">{ev.rule_name}</div>
-                      <div className="text-slate-600">{ev.message}</div>
+                      <div className="mt-0.5 font-semibold text-zinc-900">{ev.rule_name}</div>
+                      <div className="text-zinc-600">{ev.message}</div>
                     </div>
                   );
                 })}
                 {sortedEvents.length === 0 && (
-                  <p className="text-slate-400">本片未觸發任何異常事件。</p>
+                  <p className="py-4 text-center text-zinc-400">本片未觸發任何異常事件。</p>
                 )}
               </div>
             </div>
           </div>
 
           {/* Right Column: Player + CanvasOverlay + Timeline */}
-          <div className="col-span-8 flex flex-col gap-2 overflow-hidden lg:col-span-9">
+          <div className="col-span-8 flex flex-col gap-3 overflow-hidden lg:col-span-9">
             {/* Player Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs shadow-sm">
+            <div className="studio-panel flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
               <div className="flex items-center gap-3">
-                <span className="font-semibold text-slate-800">
+                <span className="max-w-[280px] truncate font-semibold text-zinc-900" title={videos[currentIdx]?.filename}>
                   {videos[currentIdx]?.filename || "請從左側選擇影片"}
                 </span>
-                <span className="font-mono text-slate-500">
-                  {currentTime.toFixed(2)}s / {duration.toFixed(2)}s · Frame{" "}
-                  {currentFrameData?.frame_idx ?? 0}
+                <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                  {currentTime.toFixed(2)}s / {duration.toFixed(2)}s · #{currentFrameData?.frame_idx ?? 0}
                 </span>
                 {eventJumpTip && (
-                  <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
                     {eventJumpTip}
                   </span>
                 )}
@@ -810,43 +812,43 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   onClick={toggleHighlightMode}
-                  className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                     highlightMode
-                      ? "bg-amber-500 text-white shadow-sm"
-                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      ? "bg-amber-500 text-white shadow-xs"
+                      : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
                   }`}
                   title="【時間軸過濾】自動跳過無異常的影片與空白段落，只連播觸發事件前後 ±1.5 秒精華"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{highlightMode ? "僅播異常精華中" : "只看觸發片段 (Highlight)"}</span>
+                  <Sparkles className="h-3 w-3" />
+                  <span>{highlightMode ? "僅播異常精華中" : "只看觸發片段"}</span>
                 </button>
                 <button
                   onClick={() => setShowBoxes((v) => !v)}
-                  className={`flex items-center gap-1 rounded-md border px-2 py-1 font-medium ${
+                  className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                     showBoxes
-                      ? "border-blue-200 bg-blue-50 text-blue-700"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
+                      ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                      : "border-zinc-200 bg-white text-zinc-500"
                   }`}
                 >
-                  <Eye className="h-3.5 w-3.5" />
+                  <Eye className="h-3 w-3" />
                   <span>框線</span>
                 </button>
                 <button
                   onClick={() => setShowRois((v) => !v)}
-                  className={`rounded-md border px-2 py-1 font-medium ${
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                     showRois
                       ? "border-violet-200 bg-violet-50 text-violet-700"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
+                      : "border-zinc-200 bg-white text-zinc-500"
                   }`}
                 >
                   <span>ROI</span>
                 </button>
                 <button
                   onClick={() => setShowRuleOverlays((v) => !v)}
-                  className={`rounded-md border px-2 py-1 font-medium ${
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                     showRuleOverlays
                       ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-slate-200 bg-slate-50 text-slate-500"
+                      : "border-zinc-200 bg-white text-zinc-500"
                   }`}
                 >
                   <span>規則</span>
@@ -855,22 +857,22 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
             </div>
 
             {compatMode && (
-              <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] text-blue-800">
+              <div className="flex items-center justify-between rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3.5 py-1.5 text-[11px] text-indigo-900">
                 <span>
-                  此影片採非 H.264 編碼（如 OpenCV mp4v / avi），已自動切換「相容串流逐幀播放模式」。
+                  此影片採非 H.264 編碼，已自動切換「相容串流逐幀播放模式」。
                 </span>
-                <span className="font-mono font-semibold">Frame #{activeFrameIdx}</span>
+                <span className="font-mono font-semibold tabular-nums">Frame #{activeFrameIdx}</span>
               </div>
             )}
 
             {videoLoadError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700">
                 影片載入異常：{videoLoadError}
               </div>
             )}
 
-            {/* Video Player + Canvas Container (Key the whole wrapper per video to avoid insertBefore reconciliation issues) */}
-            <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-900 shadow-sm">
+            {/* Obsidian Cinema Video Stage */}
+            <div className="studio-stage flex flex-1 items-center justify-center">
               {currentVideoId ? (
                 <div key={`${currentVideoId}-${compatMode ? "compat" : "native"}`} className="relative max-h-full max-w-full">
                   {compatMode ? (
@@ -938,12 +940,12 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   />
                 </div>
               ) : (
-                <div className="text-xs text-slate-300">無可播放影片</div>
+                <div className="text-xs text-zinc-400">無可播放影片</div>
               )}
             </div>
 
-            {/* Event Colored Timeline + Controls */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+            {/* Event Colored Timeline + Tactile Controls */}
+            <div className="studio-panel p-3.5">
               <div
                 onClick={(e) => {
                   if (!duration) return;
@@ -951,7 +953,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                   seekTo(ratio * duration);
                 }}
-                className="relative mb-3 h-4 cursor-pointer overflow-hidden rounded-full bg-slate-200"
+                className="relative mb-3 h-3 cursor-pointer overflow-hidden rounded-full bg-zinc-200/80"
                 title="紅塊為規則觸發區間，點擊時間軸任意位置可跳轉"
               >
                 <div className="pointer-events-none absolute inset-0">
@@ -964,14 +966,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                           key={ev.id}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                           title={`${ev.rule_name}: ${ev.message}`}
-                          className="absolute inset-y-0 bg-rose-500"
+                          className="absolute inset-y-0 bg-rose-500/85"
                         />
                       );
                     })}
                 </div>
                 <div
                   style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-                  className="pointer-events-none absolute inset-y-0 w-1 bg-blue-600 shadow"
+                  className="pointer-events-none absolute inset-y-0 w-1 rounded-full bg-indigo-600 shadow"
                 />
               </div>
 
@@ -980,7 +982,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   <button
                     onClick={() => switchVideo(-1)}
                     disabled={videos.length <= 1}
-                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                    className="rounded-full border border-zinc-200 bg-white p-1.5 text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40"
                     title="上一部影片 (↑)"
                   >
                     <ChevronUp className="h-4 w-4" />
@@ -988,7 +990,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   <button
                     onClick={() => switchVideo(1)}
                     disabled={videos.length <= 1}
-                    className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                    className="rounded-full border border-zinc-200 bg-white p-1.5 text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40"
                     title="下一部影片 (↓)"
                   >
                     <ChevronDown className="h-4 w-4" />
@@ -996,7 +998,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   <button
                     onClick={togglePlay}
                     disabled={!currentVideoId}
-                    className="flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1 font-medium text-white hover:bg-blue-700 disabled:opacity-45"
+                    className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-1.5 font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-40"
                   >
                     {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                     <span>{isPlaying ? "暫停" : "播放"}</span>
@@ -1004,31 +1006,30 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   <button
                     onClick={() => jumpEvent(-1)}
                     disabled={sortedEvents.length === 0}
-                    className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                    className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40"
                     title="跳至本片上一個規則觸發事件 (P)"
                   >
                     <SkipBack className="h-3.5 w-3.5" />
-                    <span>上一事件 (P)</span>
+                    <span>上一事件</span>
                   </button>
                   <button
                     onClick={() => jumpEvent(1)}
                     disabled={sortedEvents.length === 0}
-                    className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                    className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40"
                     title="跳至本片下一個規則觸發事件 (N)"
                   >
-                    <span>下一事件 (N)</span>
+                    <span>下一事件</span>
                     <SkipForward className="h-3.5 w-3.5" />
                   </button>
                   {sortedEvents.length > 0 && (
-                    <span className="rounded bg-rose-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-700">
-                      {activeEventIdx >= 0 ? `事件 ${activeEventIdx + 1}/${sortedEvents.length}` : `共 ${sortedEvents.length} 個事件`}
+                    <span className="rounded-full bg-rose-500/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-rose-700">
+                      {activeEventIdx >= 0 ? `${activeEventIdx + 1}/${sortedEvents.length}` : `${sortedEvents.length} 事件`}
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                  <FastForward className="h-3.5 w-3.5" />
-                  <span>快捷鍵: ↑/↓ 換片 · N/P 跳事件 · ←/→ 單幀 · Space 播放</span>
+                <div className="hidden items-center gap-2 font-mono text-[11px] text-zinc-400 xl:flex">
+                  <span>↑/↓ 換片 · N/P 跳事件 · ←/→ 單幀 · Space 播放</span>
                 </div>
               </div>
             </div>
