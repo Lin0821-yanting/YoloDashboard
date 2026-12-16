@@ -150,7 +150,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.4.2"
+        assert client.get("/api/health").json()["version"] == "0.4.3"
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
         # Create project

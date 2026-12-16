@@ -145,27 +145,36 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
       </div>
 
       {rois.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {rois.map((r) => (
-            <span
-              key={r.id}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700"
-            >
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {rois.map((r) => (
               <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: r.color || "#a855f7" }}
-              />
-              {r.name} ({r.type === "line" ? "越線" : "區域"})
-              <button
-                type="button"
-                onClick={() => onChangeRois(rois.filter((x) => x.id !== r.id))}
-                className="text-slate-400 hover:text-rose-600"
-                title="移除此區域"
+                key={r.id}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700"
               >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: r.color || "#a855f7" }}
+                />
+                {r.name} ({r.type === "line" ? "越線" : "區域"})
+                <button
+                  type="button"
+                  onClick={() => onChangeRois(rois.filter((x) => x.id !== r.id))}
+                  className="text-slate-400 hover:text-rose-600"
+                  title="移除此區域"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => onChangeRois([])}
+            className="text-[11px] text-slate-400 hover:text-rose-600"
+          >
+            清空全部
+          </button>
         </div>
       )}
     </div>

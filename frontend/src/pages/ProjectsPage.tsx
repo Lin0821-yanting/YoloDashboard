@@ -940,12 +940,15 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     <div className="mt-1 truncate text-xs text-slate-500">
                       {p.source_type}: {p.source_uri || "(未設定)"}
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                    <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
                       <span className="font-medium text-blue-600">
-                        啟用規則: {(p.rules || []).filter((r) => r.enabled).length} 條
+                        規則 {(p.rules || []).filter((r) => r.enabled).length} 條 · ROI {(p.rois || []).length}
                       </span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                        ROI {(p.rois || []).length}
+                      <span
+                        className="max-w-[110px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                        title={p.model_path}
+                      >
+                        {p.model_path.split(/[\\/]/).pop()}
                       </span>
                     </div>
                   </div>
@@ -1448,23 +1451,69 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                                     updateRuleParam(meta.rule_id, ps.key, e.target.checked)
                                   }
                                 />
-                              ) : (
-                                <input
-                                  type={ps.type === "int" || ps.type === "float" ? "number" : "text"}
-                                  step={ps.type === "float" ? "0.05" : "1"}
+                              ) : ps.key === "direction" ? (
+                                <select
                                   value={String(val)}
-                                  onChange={(e) => {
-                                    const raw = e.target.value;
-                                    const parsed =
-                                      ps.type === "int"
-                                        ? parseInt(raw || "0", 10)
-                                        : ps.type === "float"
-                                        ? parseFloat(raw || "0")
-                                        : raw;
-                                    updateRuleParam(meta.rule_id, ps.key, parsed);
-                                  }}
-                                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
-                                />
+                                  onChange={(e) =>
+                                    updateRuleParam(meta.rule_id, ps.key, e.target.value)
+                                  }
+                                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                                >
+                                  <option value="both">雙向 (both)</option>
+                                  <option value="A_to_B">單向 (A → B)</option>
+                                  <option value="B_to_A">單向 (B → A)</option>
+                                </select>
+                              ) : ps.key === "anchor" ? (
+                                <select
+                                  value={String(val)}
+                                  onChange={(e) =>
+                                    updateRuleParam(meta.rule_id, ps.key, e.target.value)
+                                  }
+                                  className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                                >
+                                  <option value="center">中心點 (center)</option>
+                                  <option value="bottom">腳底點 (bottom)</option>
+                                </select>
+                              ) : (
+                                <>
+                                  <input
+                                    type={ps.type === "int" || ps.type === "float" ? "number" : "text"}
+                                    step={ps.type === "float" ? "0.05" : "1"}
+                                    value={String(val)}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const parsed =
+                                        ps.type === "int"
+                                          ? parseInt(raw || "0", 10)
+                                          : ps.type === "float"
+                                          ? parseFloat(raw || "0")
+                                          : raw;
+                                      updateRuleParam(meta.rule_id, ps.key, parsed);
+                                    }}
+                                    className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                                  />
+                                  {(ps.key === "roi_name" || ps.key === "line_name") &&
+                                    rois.length > 0 && (
+                                      <div className="mt-1 flex flex-wrap gap-1">
+                                        {rois.map((r) => (
+                                          <button
+                                            key={r.id}
+                                            type="button"
+                                            onClick={() =>
+                                              updateRuleParam(meta.rule_id, ps.key, r.name)
+                                            }
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                              String(val) === r.name
+                                                ? "bg-blue-600 text-white"
+                                                : "bg-slate-100 text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                                            }`}
+                                          >
+                                            {r.name}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                </>
                               )}
                             </div>
                           );
