@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, Film, FolderKanban, Image as ImageIcon, LayoutGrid } from "lucide-react";
+import { Activity, Film, FolderKanban, Image as ImageIcon } from "lucide-react";
 import { api } from "./api/client";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { BatchWall } from "./pages/BatchWall";
+import { BatchReviewCenter } from "./pages/BatchReviewCenter";
 import { ImageStudio } from "./pages/ImageStudio";
 import { LiveStudio } from "./pages/LiveStudio";
 import { ProjectsPage } from "./pages/ProjectsPage";
-import { ReviewQueue } from "./pages/ReviewQueue";
 import { DeviceInfo, Project } from "./types";
 
-type TabId = "image" | "projects" | "live" | "batch" | "review";
+type TabId = "image" | "projects" | "live" | "results";
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("image");
@@ -18,7 +17,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.4.4");
+  const [appVersion, setAppVersion] = useState("0.4.5");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
 
   const refreshProjects = useCallback(async () => {
@@ -53,12 +52,11 @@ export default function App() {
     { id: "image", label: "影像辨識 (圖/影)", icon: <ImageIcon className="h-4 w-4" /> },
     { id: "projects", label: "專案與來源", icon: <FolderKanban className="h-4 w-4" /> },
     { id: "live", label: "即時辨識除錯室", icon: <Activity className="h-4 w-4" /> },
-    { id: "batch", label: "批次結果牆", icon: <LayoutGrid className="h-4 w-4" /> },
-    { id: "review", label: "連續檢閱器", icon: <Film className="h-4 w-4" /> },
+    { id: "results", label: "結果牆與連續檢閱", icon: <Film className="h-4 w-4" /> },
   ];
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50 text-slate-900">
+    <div className="flex h-screen flex-col bg-slate-50 text-slate-900" translate="no">
       {/* Top Navbar */}
       <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-2.5 shadow-sm">
         <div className="flex items-center gap-3">
@@ -109,9 +107,10 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 overflow-hidden">
         <ErrorBoundary>
-          {tab === "image" && <ImageStudio />}
+          {tab === "image" && <ImageStudio key="image" />}
           {tab === "projects" && (
             <ProjectsPage
+              key="projects"
               projects={projects}
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
@@ -120,39 +119,34 @@ export default function App() {
               deviceInfo={deviceInfo}
               onOpenBatchRun={(rid) => {
                 setSelectedBatchRunId(rid);
-                setTab("batch");
+                setTab("results");
               }}
             />
           )}
           {tab === "live" && (
             <LiveStudio
+              key="live"
               runId={activeRunId}
               project={selectedProject}
               onRefreshProjects={refreshProjects}
               onGoBatchWall={(rid) => {
                 setSelectedBatchRunId(rid);
-                setTab("batch");
+                setTab("results");
               }}
               onOpenReview={(rid, vid) => {
                 setSelectedBatchRunId(rid);
                 if (vid) setReviewVideoId(vid);
-                setTab("review");
+                setTab("results");
               }}
             />
           )}
-          {tab === "batch" && (
-            <BatchWall
+          {tab === "results" && (
+            <BatchReviewCenter
+              key="results"
               selectedRunId={selectedBatchRunId}
               onSelectRunId={setSelectedBatchRunId}
-              onOpenReview={(rid, vid) => {
-                setSelectedBatchRunId(rid);
-                setReviewVideoId(vid);
-                setTab("review");
-              }}
+              initialVideoId={reviewVideoId}
             />
-          )}
-          {tab === "review" && (
-            <ReviewQueue runId={selectedBatchRunId} initialVideoId={reviewVideoId} />
           )}
         </ErrorBoundary>
       </main>
