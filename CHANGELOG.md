@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.6.0] - 2026-12-17
+### Added
+- **工作線 A2 + B1：真實事件標註（Ground Truth）與量化評估引擎**：
+  - 檢閱播放器新增「標註 GT」模式與快捷鍵 `I`（設起點）／`O`（設終點儲存），自動比對預測區間與真實區間算出 `TP / FP / FN / Precision / Recall / F1`，並於時間軸上以綠色 (`TP`)、紅色 (`FP`)、黃底 (`FN`) 區分呈現。
+- **工作線 A3 + B3：快取參數掃描、互動式 PR 曲線與加速倍率實測**：
+  - 新增 `POST /api/runs/{id}/sweep` 與 `EvalSweepModal`，直接讀取快取 `.jsonl` 一次測試多組參數組合、繪製 SVG Precision-Recall 分佈圖、計算實測重算加速倍率，並支援點擊一鍵套用最佳參數重算。
+- **工作線 A4：亂丟垃圾專用規則（`builtin.littering`）**：追蹤行人與垃圾袋/瓶罐等物件關聯、原地滯留時間與行人離去事件，並加入專案範本庫。
+- **工作線 B2 + B4 + B5：雙批次差異對比、多宮格 Hover Scrub、燒錄 MP4 匯出與深層網址同步**：
+  - `RunCompareModal` 支援兩組 Run（含各自不可變設定快照）並排差異比對。
+  - `MultiGridWall` 支援卡片移動 Hover Scrub 預覽與 `2×2` / `3×3` 同步多宮格。
+  - 新增 `GET /api/videos/{id}/export-annotated` 匯出含框線與 ROI 疊加的 `.mp4` 影片，並支援 URL 深層連結（`?tab=results&run=...&video=...&t=...`）。
+- **工作線 A6 + A7：跳幀速度 vs 召回基準、環境重現腳本、OpenAPI 合約腳本、架構決策書與 GitHub Actions CI**（`docs/DECISIONS.md`、`docs/WBS_AND_REPORT.md`、`.github/workflows/ci.yml`）。
+
+### Fixed
+- **工作線 A1：修正五項已證實核心系統缺陷**：
+  1. 資安加固：限制 CORS 本地來源、`serve_spa` 路徑穿越檢查、自訂 `.py` 規則 AST 靜態危險指令防護與上傳路徑檢查。
+  2. 暫停調參狀態保存：推論快照改存 `rule_states_before`，暫停後調整規則參數重算不再遺失累積停留/連續幀狀態。
+  3. 併發追蹤隔離：`YoloInferenceEngine` 以 `(model_path, session_key)` 隔離各執行任務 Predictor 與 ByteTrack 狀態。
+  4. 歷史一致性：每次啟動 Run 自動寫入不可變 `config_snapshot_json`，修改專案設定後不影響歷史 Run 回放。
+  5. 卡住狀態恢復與串流時間校正：伺服器啟動自動將異常殘留 `running`/`paused` 標記為 `interrupted`；WS 連線遇已完成短片自動發送結果狀態；即時串流改用獨立讀幀執行緒、`perf_counter()` 真實計時與 `RingBuffer` 警報前/後錄影存檔。
+
+---
+
 ## [v0.5.0] - 2026-12-16
 ### Changed
 - **全面視覺升級為「Daylight Studio Pro」極簡現代工作台風格**：
