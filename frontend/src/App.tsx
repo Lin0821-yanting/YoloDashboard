@@ -17,7 +17,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(null);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState("0.4.5");
+  const [appVersion, setAppVersion] = useState("0.4.6");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
 
   const refreshProjects = useCallback(async () => {

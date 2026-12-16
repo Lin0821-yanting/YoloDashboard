@@ -63,6 +63,8 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const [showRuleOverlays, setShowRuleOverlays] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const autoResumeHighlightRef = useRef<boolean>(false);
+  const consumedInitialRef = useRef<string | null>(null);
 
   const loadRuns = useCallback(async () => {
     try {
@@ -82,7 +84,12 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       setVideos(res.videos);
       if (res.videos.length > 0) {
         setCurrentVideoId((prev) => {
-          if (initialVideoId && res.videos.some((v) => v.id === initialVideoId)) {
+          if (
+            initialVideoId &&
+            consumedInitialRef.current !== initialVideoId &&
+            res.videos.some((v) => v.id === initialVideoId)
+          ) {
+            consumedInitialRef.current = initialVideoId;
             return initialVideoId;
           }
           if (prev && res.videos.some((v) => v.id === prev)) {
@@ -241,6 +248,61 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     [sortedEvents, activeEventIdx, currentTime, seekTo]
   );
 
+  const switchToNextAlertVideo = useCallback(
+    (fromPlay: boolean) => {
+      if (videos.length === 0) return false;
+      const start = currentIdx >= 0 ? currentIdx : -1;
+      let found: VideoRecord | null = null;
+      for (let offset = 1; offset <= videos.length; offset++) {
+        const candidate = videos[(start + offset + videos.length) % videos.length];
+        if (candidate.alert_count > 0) {
+          found = candidate;
+          break;
+        }
+      }
+
+      if (!found) {
+        if (videoRef.current) videoRef.current.pause();
+        setIsPlaying(false);
+        setEventJumpTip("此批次所有影片皆無異常事件，已停止精華模式播放");
+        return false;
+      }
+
+      if (found.id === currentVideoId) {
+        // Only this video has alerts; pause cleanly after its highlights finish
+        if (videoRef.current) videoRef.current.pause();
+        setIsPlaying(false);
+        setEventJumpTip("本批僅有此部異常影片，異常精華片段已播畢");
+        return false;
+      }
+
+      autoResumeHighlightRef.current = fromPlay;
+      setEventJumpTip(`已自動跳過無異常畫面 → ${found.filename}`);
+      setCurrentVideoId(found.id);
+      return true;
+    },
+    [videos, currentIdx, currentVideoId]
+  );
+
+  const toggleHighlightMode = () => {
+    const next = !highlightMode;
+    setHighlightMode(next);
+    if (next) {
+      if (playback && sortedEvents.length === 0) {
+        const wasPlaying = Boolean(videoRef.current && !videoRef.current.paused);
+        switchToNextAlertVideo(wasPlaying);
+      } else if (sortedEvents.length > 0) {
+        const pad = 1.5;
+        const insideAny = sortedEvents.some(
+          (ev) => currentTime >= Math.max(0, ev.start_sec - pad) && currentTime <= ev.end_sec + pad
+        );
+        if (!insideAny) {
+          seekTo(Math.max(0, sortedEvents[0].start_sec - pad));
+        }
+      }
+    }
+  };
+
   const currentFrameData: PlaybackFrame | null = useMemo(() => {
     if (!playback || playback.frames.length === 0) return null;
     const fps = playback.fps || 30;
@@ -252,6 +314,26 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   }, [playback, currentTime]);
 
   useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !playback || !autoResumeHighlightRef.current) return;
+    if (sortedEvents.length === 0) return;
+    autoResumeHighlightRef.current = false;
+    const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
+    const tryPlay = () => {
+      try {
+        v.currentTime = targetSec;
+      } catch {
+        // ignore if metadata pending
+      }
+      setCurrentTime(targetSec);
+      v.play().catch(() => {});
+    };
+    if (v.readyState >= 1) {
+      tryPlay();
+    }
+  }, [playback, sortedEvents]);
+
+  useEffect(() => {
     let rafId = 0;
     const tick = () => {
       const v = videoRef.current;
@@ -259,17 +341,23 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
         const t = v.currentTime || 0;
         setCurrentTime(t);
 
-        if (highlightMode && sortedEvents.length > 0 && !v.paused) {
-          const pad = 1.5;
-          const insideAny = sortedEvents.some(
-            (ev) => t >= Math.max(0, ev.start_sec - pad) && t <= ev.end_sec + pad
-          );
-          if (!insideAny) {
-            const nextEv = sortedEvents.find((ev) => ev.start_sec - pad > t);
-            if (nextEv) {
-              v.currentTime = Math.max(0, nextEv.start_sec - pad);
-            } else if (videos.length > 1) {
-              switchVideo(1);
+        if (highlightMode && playback && !v.paused) {
+          if (sortedEvents.length === 0) {
+            v.pause();
+            switchToNextAlertVideo(true);
+          } else {
+            const pad = 1.5;
+            const insideAny = sortedEvents.some(
+              (ev) => t >= Math.max(0, ev.start_sec - pad) && t <= ev.end_sec + pad
+            );
+            if (!insideAny) {
+              const nextEv = sortedEvents.find((ev) => ev.start_sec - pad > t);
+              if (nextEv) {
+                v.currentTime = Math.max(0, nextEv.start_sec - pad);
+              } else {
+                v.pause();
+                switchToNextAlertVideo(true);
+              }
             }
           }
         }
@@ -278,7 +366,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [highlightMode, sortedEvents, videos.length, switchVideo]);
+  }, [highlightMode, playback, sortedEvents, switchToNextAlertVideo]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -637,13 +725,13 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
-                  onClick={() => setHighlightMode((v) => !v)}
+                  onClick={toggleHighlightMode}
                   className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
                     highlightMode
                       ? "bg-amber-500 text-white shadow-sm"
                       : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                   }`}
-                  title="【時間軸過濾】播放時自動快進跳過沒有事件的正常空白段落，只連播觸發事件前後 ±1.5 秒精華"
+                  title="【時間軸過濾】自動跳過無異常的影片與空白段落，只連播觸發事件前後 ±1.5 秒精華"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>{highlightMode ? "僅播異常精華中" : "只看觸發片段 (Highlight)"}</span>
@@ -697,13 +785,32 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     src={api.videoStreamUrl(currentVideoId)}
                     preload="metadata"
                     onLoadedMetadata={(e) => {
-                      setDuration(e.currentTarget.duration || 0);
+                      const vidEl = e.currentTarget;
+                      setDuration(vidEl.duration || 0);
+                      if (autoResumeHighlightRef.current && sortedEvents.length > 0) {
+                        autoResumeHighlightRef.current = false;
+                        const targetSec = Math.max(0, sortedEvents[0].start_sec - 1.5);
+                        vidEl.currentTime = targetSec;
+                        setCurrentTime(targetSec);
+                        vidEl.play().catch(() => {});
+                      }
                     }}
-                    onPlay={() => setIsPlaying(true)}
+                    onPlay={() => {
+                      if (highlightMode && playback && sortedEvents.length === 0) {
+                        videoRef.current?.pause();
+                        switchToNextAlertVideo(true);
+                        return;
+                      }
+                      setIsPlaying(true);
+                    }}
                     onPause={() => setIsPlaying(false)}
                     onEnded={() => {
                       setIsPlaying(false);
-                      if (videos.length > 1) switchVideo(1);
+                      if (highlightMode) {
+                        switchToNextAlertVideo(true);
+                      } else if (videos.length > 1) {
+                        switchVideo(1);
+                      }
                     }}
                     onError={() => setVideoLoadError("無法解碼此影片串流，請確認檔案是否存在")}
                     className="block max-h-[62vh] w-auto"
