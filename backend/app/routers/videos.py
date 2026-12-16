@@ -10,6 +10,7 @@ import cv2
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
+import app.config as app_config
 from app.database import get_project, get_run, get_video, list_events, list_videos
 from app.engine.cache import build_video_playback_data
 from app.rules.loader import rule_registry
@@ -196,6 +197,96 @@ def api_stream_video(video_id: str, request: Request):
         "Content-Length": str(chunk_size),
     }
     return StreamingResponse(iter_file(), status_code=206, media_type=content_type, headers=headers)
+
+
+@router.get("/api/videos/{video_id}/export-annotated")
+def api_export_annotated_video(video_id: str):
+    """Render and download MP4 with burned-in YOLO boxes, ROIs, and rule overlays (WBS-B4)."""
+    video = get_video(video_id)
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found")
+    run_rec = get_run(video["run_id"])
+    if not run_rec:
+        raise HTTPException(status_code=404, detail="Run not found")
+    project = get_project(run_rec["project_id"])
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    src_path = Path(video["file_path"])
+    if not src_path.exists():
+        raise HTTPException(status_code=404, detail="Source video file missing")
+
+    snap = run_rec.get("config_snapshot") or {}
+    effective_project = {**project, **snap} if snap else project
+    pb = build_video_playback_data(video, effective_project, rule_registry)
+    frame_map = {int(f["frame_idx"]): f for f in pb.get("frames", [])}
+    rois = pb.get("rois", [])
+
+    app_config.ensure_directories()
+    out_path = app_config.EXPORTS_DIR / f"annotated_{video_id[:8]}.mp4"
+    cap = cv2.VideoCapture(str(src_path))
+    if not cap.isOpened():
+        raise HTTPException(status_code=500, detail="Cannot open source video")
+
+    fps = float(video.get("fps") or cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    if fps <= 0.1 or fps > 120.0:
+        fps = 30.0
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or video.get("width") or 640)
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or video.get("height") or 360)
+    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+
+    def _hex_to_bgr(hx: str, default=(0, 200, 255)):
+        s = (hx or "").lstrip("#")
+        if len(s) == 6:
+            try:
+                return (int(s[4:6], 16), int(s[2:4], 16), int(s[0:2], 16))
+            except ValueError:
+                pass
+        return default
+
+    try:
+        idx = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            fh, fw = frame.shape[:2]
+            for roi in rois:
+                pts = roi.get("points", [])
+                if len(pts) >= 2:
+                    px_pts = [(int(px * fw if px <= 1 else px), int(py * fh if py <= 1 else py)) for px, py in pts]
+                    col = _hex_to_bgr(roi.get("color", "#a855f7"), (247, 85, 168))
+                    for i in range(len(px_pts) - 1):
+                        cv2.line(frame, px_pts[i], px_pts[i + 1], col, 2)
+                    if roi.get("type") == "polygon" and len(px_pts) >= 3:
+                        cv2.line(frame, px_pts[-1], px_pts[0], col, 2)
+            fdata = frame_map.get(idx)
+            if fdata:
+                for d in fdata.get("detections", []):
+                    x1, y1, x2, y2 = [int(v) for v in d["bbox"]]
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), (248, 189, 56), 1)
+                for ov in fdata.get("overlays", []):
+                    col = _hex_to_bgr(ov.get("color", "#ef4444"), (68, 68, 239))
+                    if ov.get("kind") == "box":
+                        bx1, by1, bx2, by2 = [int(v) for v in ov["bbox"]]
+                        cv2.rectangle(frame, (bx1, by1), (bx2, by2), col, int(ov.get("thickness", 2)))
+                        if ov.get("label"):
+                            cv2.putText(frame, str(ov["label"]), (bx1, max(16, by1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 2)
+                    elif ov.get("kind") == "line":
+                        p1 = tuple(int(v) for v in ov["p1"])
+                        p2 = tuple(int(v) for v in ov["p2"])
+                        cv2.line(frame, p1, p2, col, int(ov.get("thickness", 2)))
+            writer.write(frame)
+            idx += 1
+    finally:
+        cap.release()
+        writer.release()
+
+    return FileResponse(
+        str(out_path),
+        media_type="video/mp4",
+        filename=f"annotated_{Path(video['filename']).stem}.mp4",
+    )
 
 
 @router.get("/api/runs/{run_id}/export-csv")

@@ -46,6 +46,64 @@ def _discover_video_files(source_type: str, source_uri: str) -> List[Path]:
     raise ValueError(f"Unsupported batch source_type: {source_type}")
 
 
+class _AsyncStreamReader:
+    """Dedicated background reader thread for live Webcam/RTSP streams so stale frames never pile up."""
+
+    def __init__(self, cap: cv2.VideoCapture) -> None:
+        self._cap = cap
+        self._lock = threading.Lock()
+        self._stop = False
+        self._latest_frame = None
+        self._latest_ok = True
+        self._seq = 0
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop:
+            ok, frame = self._cap.read()
+            with self._lock:
+                self._latest_ok = bool(ok)
+                if ok and frame is not None:
+                    self._latest_frame = frame
+                    self._seq += 1
+            if not ok:
+                break
+
+    def read_latest(self, timeout_sec: float = 2.0):
+        deadline = time.perf_counter() + timeout_sec
+        while time.perf_counter() < deadline:
+            with self._lock:
+                if self._latest_frame is not None:
+                    return True, self._latest_frame.copy()
+                if not self._latest_ok:
+                    return False, None
+            time.sleep(0.01)
+        return False, None
+
+    def stop(self) -> None:
+        self._stop = True
+        self._thread.join(timeout=1.0)
+
+
+def _save_ring_buffer_clip(frames: List[Any], out_path: Path, fps: float) -> Optional[str]:
+    if not frames:
+        return None
+    h, w = frames[0].shape[:2]
+    writer = cv2.VideoWriter(
+        str(out_path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        max(1.0, min(60.0, float(fps))),
+        (w, h),
+    )
+    try:
+        for fr in frames:
+            writer.write(fr)
+    finally:
+        writer.release()
+    return str(out_path)
+
+
 def _build_project_snapshot(project: Dict[str, Any]) -> Dict[str, Any]:
     """Create an immutable config snapshot for reproducibility and historical run review."""
     return {
@@ -412,6 +470,10 @@ class RunSession:
         frame_stride = max(1, int(self.project.get("frame_stride", 1) or 1))
         imgsz = max(160, min(1280, int(self.project.get("imgsz", 640) or 640)))
         last_detections: List[Detection] = []
+        stream_t0 = time.perf_counter()
+        stream_reader = _AsyncStreamReader(cap) if is_stream else None
+        ring_buffer: Optional[Deque[Any]] = deque(maxlen=max(24, int(fps * 4))) if is_stream else None
+        ring_clip_path: Optional[str] = None
 
         try:
             with cache_path.open("w", encoding="utf-8") as cache_fh:
@@ -435,15 +497,22 @@ class RunSession:
                         break
 
                     t0 = time.perf_counter()
-                    ok, frame = cap.read()
+                    if stream_reader is not None:
+                        ok, frame = stream_reader.read_latest()
+                    else:
+                        ok, frame = cap.read()
                     if not ok or frame is None:
                         break
+
+                    if ring_buffer is not None:
+                        ring_buffer.append(frame.copy())
 
                     h, w = frame.shape[:2]
                     if width == 0 or height == 0:
                         width, height = w, h
 
-                    timestamp = frame_idx / fps
+                    # Live streams use wall-clock elapsed seconds so timers don't drift on slow FPS
+                    timestamp = (time.perf_counter() - stream_t0) if is_stream else (frame_idx / fps)
                     should_infer = step_taken or (frame_idx % frame_stride == 0)
                     if should_infer:
                         detections = inference_engine.infer_frame(
@@ -482,6 +551,9 @@ class RunSession:
                         cv2.imwrite(str(thumb_path), frame)
                         if any_triggered:
                             saved_alert_thumb = True
+                            if ring_buffer is not None and ring_clip_path is None:
+                                clip_dest = app_config.EXPORTS_DIR / f"alert_{video_rec['id'][:8]}_{frame_idx}.mp4"
+                                ring_clip_path = _save_ring_buffer_clip(list(ring_buffer), clip_dest, fps)
 
                     if any_triggered:
                         for rr in rr_list:
@@ -571,9 +643,13 @@ class RunSession:
 
                     frame_idx += 1
         finally:
+            if stream_reader is not None:
+                stream_reader.stop()
             cap.release()
 
         events = acc.flush()
+        if ring_clip_path and events:
+            events[0]["snapshot_path"] = ring_clip_path
         replace_video_events(video_rec["id"], events)
         update_video(
             video_rec["id"],

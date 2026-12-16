@@ -691,4 +691,157 @@ def test_a1_security_isolation_snapshot_and_paused_replay(isolated_env, monkeypa
         assert get_run(orphan["id"])["status"] == "interrupted"
 
 
+def test_a2_a3_a4_a6_eval_sweep_littering_and_export(isolated_env, monkeypatch):
+    from app.engine.inference import inference_engine
+    from app.rules.base import Detection, FrameContext
+    from app.rules.builtin import LitteringRule
+
+    # 1. Workstream A4: LitteringRule unit test (person + bottle -> person leaves -> bottle stationary -> alert)
+    litter_rule = LitteringRule(
+        params={
+            "person_class": "person",
+            "trash_classes": "bottle",
+            "min_conf": 0.25,
+            "assoc_distance_px": 100,
+            "separation_px": 120,
+            "stationary_px": 25,
+            "abandon_seconds": 1.0,
+        }
+    )
+    l_state = {}
+    # Frame t=0.0: person and bottle close together (dist ~30px) -> not abandoned yet
+    r0 = litter_rule.on_frame(
+        FrameContext(
+            frame_idx=0,
+            timestamp=0.0,
+            fps=10.0,
+            width=640,
+            height=360,
+            detections=[
+                Detection(0, "person", 0.9, (100, 100, 160, 220), track_id=1),
+                Detection(39, "bottle", 0.85, (140, 180, 165, 220), track_id=2),
+            ],
+            rois=[],
+            state=l_state,
+        )
+    )
+    assert r0.triggered is False
+    # Frame t=1.5: person walked far away (x=450), bottle stayed stationary -> ALERT!
+    r1 = litter_rule.on_frame(
+        FrameContext(
+            frame_idx=15,
+            timestamp=1.5,
+            fps=10.0,
+            width=640,
+            height=360,
+            detections=[
+                Detection(0, "person", 0.9, (450, 100, 510, 220), track_id=1),
+                Detection(39, "bottle", 0.85, (141, 181, 166, 221), track_id=2),
+            ],
+            rois=[],
+            state=l_state,
+        )
+    )
+    assert r1.triggered is True
+    assert r1.metrics["abandoned_alerts"] == 1
+
+    # 2. End-to-end A2 Ground Truth, A3 Sweep, A6 Benchmark, B2 Compare Runs, B4 Burned MP4 Export
+    video_dir = isolated_env / "videos_eval"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "eval_clip.mp4", num_frames=12, fps=10.0)
+
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
+        return [Detection(cls_id=0, cls_name="person", conf=0.85, bbox=(50.0, 50.0, 140.0, 180.0), track_id=1)]
+
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
+
+    with TestClient(app) as client:
+        proj = client.post(
+            "/api/projects",
+            json={
+                "name": "Eval & Sweep Proj",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 1, "consecutive_frames": 3},
+                    }
+                ],
+            },
+        ).json()["project"]
+
+        run1 = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            if client.get(f"/api/runs/{run1}").json()["run"]["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+
+        vid = client.get(f"/api/runs/{run1}/videos").json()["videos"][0]
+        # Add Ground Truth interval matching detected event (~0.2s - 1.1s)
+        gt_res = client.post(
+            f"/api/videos/{vid['id']}/ground-truth",
+            json={"label": "alert", "start_sec": 0.2, "end_sec": 1.1, "start_frame": 2, "end_frame": 11, "note": "person appeared"},
+        )
+        assert gt_res.status_code == 200
+        gt_id = gt_res.json()["ground_truth"]["id"]
+        assert len(client.get(f"/api/videos/{vid['id']}/ground-truth").json()["ground_truth"]) == 1
+
+        ev_res = client.post(f"/api/runs/{run1}/evaluate").json()
+        assert ev_res["tp"] == 1
+        assert ev_res["fp"] == 0
+        assert ev_res["fn"] == 0
+        assert ev_res["f1"] == 1.0
+
+        # Parameter sweep (min_conf x consecutive_frames)
+        sw = client.post(
+            f"/api/runs/{run1}/sweep",
+            json={
+                "rule_id": "builtin.threshold_filter",
+                "param_grid": {"min_conf": [0.5, 0.95], "consecutive_frames": [2, 5]},
+            },
+        ).json()
+        assert sw["combo_count"] == 4
+        assert sw["speedup_vs_yolo"] > 0
+        assert sw["best"]["f1"] == 1.0
+
+        # A6 Benchmark strides
+        bm = client.get(f"/api/runs/{run1}/benchmark").json()
+        assert len(bm["rows"]) == 4
+        assert bm["rows"][0]["frame_stride"] == 1
+
+        # Create second run for B2 compare & test burned MP4 export (B4)
+        client.patch(
+            f"/api/projects/{proj['id']}",
+            json={
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.95, "min_count": 1, "consecutive_frames": 3},
+                    }
+                ]
+            },
+        )
+        run2 = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            if client.get(f"/api/runs/{run2}").json()["run"]["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+
+        cmp_res = client.post("/api/runs/compare", json={"run_id_a": run1, "run_id_b": run2}).json()
+        assert cmp_res["video_diffs"][0]["alerts_a"] == 1
+        assert cmp_res["video_diffs"][0]["alerts_b"] == 0
+
+        mp4_res = client.get(f"/api/videos/{vid['id']}/export-annotated")
+        assert mp4_res.status_code == 200
+        assert len(mp4_res.content) > 100
+
+        assert client.delete(f"/api/ground-truth/{gt_id}").status_code == 200
+
+
+
 

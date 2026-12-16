@@ -243,9 +243,140 @@ class ObjectRelationRule(BaseRule):
         )
 
 
+class LitteringRule(BaseRule):
+    """A4: Dedicated littering rule tracking person-object separation, stationary dwell, and person departure."""
+
+    rule_id = "builtin.littering"
+    name = "亂丟垃圾行為分析 (人-物分離)"
+    description = "偵測物件曾靠近行人後留在原地靜止超過門檻秒數，且該行人已遠離或離開畫面時觸發警報。"
+    params = {
+        "person_class": "person",
+        "trash_classes": "bottle,cup,backpack,handbag,suitcase,bag,box,waste",
+        "roi_name": "",
+        "min_conf": 0.25,
+        "assoc_distance_px": 140,
+        "separation_px": 160,
+        "stationary_px": 25,
+        "abandon_seconds": 1.5,
+    }
+
+    def on_frame(self, ctx: FrameContext) -> RuleResult:
+        person_cls = str(self.params.get("person_class", "person"))
+        trash_cls = str(self.params.get("trash_classes", "bottle,cup,backpack,handbag,suitcase,bag,box,waste"))
+        roi_name = str(self.params.get("roi_name", "")).strip()
+        min_conf = float(self.params.get("min_conf", 0.25))
+        assoc_dist = float(self.params.get("assoc_distance_px", 140))
+        sep_dist = float(self.params.get("separation_px", 160))
+        stat_px = float(self.params.get("stationary_px", 25))
+        abandon_sec = float(self.params.get("abandon_seconds", 1.5))
+
+        persons = ctx.filter(cls=person_cls, min_conf=min_conf)
+        candidates = ctx.filter(
+            cls=trash_cls,
+            min_conf=min_conf,
+            in_roi=roi_name if roi_name else None,
+        )
+
+        # Persistent per-object registry stored cleanly inside ctx.state
+        tracked_items: Dict[str, Dict[str, Any]] = ctx.state.setdefault("litter_items", {})
+        overlays: List[Any] = []
+        alerts = 0
+        warn_count = 0
+        active_keys = set()
+
+        for idx, obj in enumerate(candidates):
+            key = (
+                f"track_{obj.track_id}"
+                if obj.track_id is not None
+                else f"pos_{int(obj.center[0] // 40)}_{int(obj.center[1] // 40)}_{idx}"
+            )
+            active_keys.add(key)
+
+            nearest_person = None
+            nearest_dist = float("inf")
+            for p in persons:
+                d_px = ctx.distance(p, obj)
+                if d_px < nearest_dist:
+                    nearest_dist = d_px
+                    nearest_person = p
+
+            rec = tracked_items.get(key)
+            if rec is None:
+                rec = {
+                    "anchor_pos": obj.center,
+                    "stationary_since": ctx.timestamp,
+                    "had_person_nearby": nearest_dist <= assoc_dist,
+                    "person_left": False,
+                }
+                tracked_items[key] = rec
+            else:
+                if nearest_dist <= assoc_dist:
+                    rec["had_person_nearby"] = True
+                    rec["person_left"] = False
+                elif rec["had_person_nearby"] and (nearest_person is None or nearest_dist >= sep_dist):
+                    rec["person_left"] = True
+
+                # Reset stationary clock if item moved significantly
+                move_dist = ((obj.center[0] - rec["anchor_pos"][0]) ** 2 + (obj.center[1] - rec["anchor_pos"][1]) ** 2) ** 0.5
+                if move_dist > stat_px:
+                    rec["anchor_pos"] = obj.center
+                    rec["stationary_since"] = ctx.timestamp
+
+            dwell = max(0.0, ctx.timestamp - float(rec["stationary_since"]))
+            abandoned = bool(rec["had_person_nearby"] and rec["person_left"])
+            is_alert = abandoned and dwell >= abandon_sec
+
+            if is_alert:
+                alerts += 1
+                overlays.append(
+                    OverlayBox(
+                        bbox=obj.bbox,
+                        color="#ef4444",
+                        label=f"疑似遺留物 {dwell:.1f}s",
+                        thickness=3,
+                    )
+                )
+            elif abandoned or rec["had_person_nearby"]:
+                warn_count += 1
+                overlays.append(
+                    OverlayBox(
+                        bbox=obj.bbox,
+                        color="#f59e0b",
+                        label=f"{obj.cls_name} 滯留 {dwell:.1f}s",
+                    )
+                )
+                if nearest_person is not None and nearest_dist <= sep_dist * 1.5:
+                    overlays.append(OverlayLine(p1=nearest_person.center, p2=obj.center, color="#f59e0b"))
+
+        # Prune stale keys after disappearing
+        for old_k in list(tracked_items.keys()):
+            if old_k not in active_keys:
+                del tracked_items[old_k]
+
+        triggered = alerts > 0
+        level = "alert" if triggered else ("warn" if warn_count > 0 else "ok")
+        msg = (
+            f"偵測 {alerts} 件物件於行人離開後滯留原地 (>{abandon_sec:.1f}s)"
+            if triggered
+            else f"監控物件 {len(candidates)} 件 · 關聯行人 {len(persons)} 名"
+        )
+        return RuleResult(
+            triggered=triggered,
+            level=level,
+            message=msg,
+            metrics={
+                "candidate_objects": len(candidates),
+                "persons": len(persons),
+                "abandoned_alerts": alerts,
+            },
+            overlays=overlays,
+        )
+
+
 BUILTIN_RULE_CLASSES = [
     ThresholdFilterRule,
     RoiZoneRule,
     LineCrossingRule,
     ObjectRelationRule,
+    LitteringRule,
 ]
