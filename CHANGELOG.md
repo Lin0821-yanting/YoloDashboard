@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.8.0] - 2026-12-17
+### Fixed
+- **非破壞性版本重算（保留不可變快照）**：重構 `POST /api/runs/{id}/recompute`，每次重算改為建立一筆新 `recompute` Run（記錄 `parent_run_id`）並複製 GT 標註至新版本，不再覆寫原始 Run 的事件與 `config_snapshot`，確保 `Run A vs Run B` 差異對比完整成立。
+- **系統完整性與邊界修正**：
+  - 禁止建立空白專案名稱/模型/路徑（`POST /api/projects` 回傳 `422`、`PATCH` 回傳 `400`）。
+  - 刪除專案（`DELETE /api/projects/{id}`）同步清除未共用之磁碟快取 `.jsonl`、縮圖 `.jpg`、匯出 `.mp4` 與專案上傳資料夾。
+  - `/api/projects/utils/browse` 改採授權工作區與已註冊媒體目錄白名單，拒絕瀏覽系統路徑（例如 `C:\Windows` 回傳 `403`）。
+  - `GET /api/runs/{id}/videos` 針對不存在之 `run_id` 正確回傳 HTTP `404`。
+  - 加嚴自訂規則編輯器 AST 基本防呆（封鎖 `os`/`sys`/`pathlib`/`importlib`/`getattr` 與 dunder 屬性存取，並於文件明確區分基本靜態防呆與 CORS 邊界）。
+- **瀏覽器原生可播 H.264 MP4 匯出**：新增 `backend/app/engine/video_codec.py` 與 `imageio-ffmpeg` 相依，匯出標註影片（`/export-annotated`）、快速影片與串流 Ring Buffer 轉碼為 `avc1` (`yuv420p` + `+faststart`) MP4。
+- **真實推論計時與跳幀基準修正**：`runner.py` 單獨累計純 YOLO 耗時 `yolo_infer_ms`（排除暫停／慢速延遲）；`benchmark_run_strides()` 正確識別舊快取 `source_stride`（不再把 `3x` 快取假標成 `1x`），UI 明確標示「實測／降採樣模擬／不可回推」。
+- **CI 與 OpenAPI 檢查修復**：`test_engine_and_api.py` 改比對 `APP_VERSION` 不再寫死版本號；`.github/workflows/ci.yml` 下載快取 `yolo11n.pt` 使真實 YOLO 煙霧測試生效，並執行 `scripts/gen_openapi_types.py --check`。
+
+### Added & Verified
+- **可重現 28 支新北片段量化基準 (`eval/`)**：建立 `eval/gt_newtaipei_28.json`、`eval/run_reproducible_eval.py` 與 `eval/benchmark_real_strides.py`；實作 `18` 調參組 / `10` 保留測試組嚴謹切分驗證，並以 `yolo11n.pt` 與 `yolo11m.pt` 實測 `1x / 2x / 3x / 5x` 純推論與端到端效能表；刪除報告中空白未測之 SUS 空表並校正所有文件措辭。
+
 ## [v0.7.2] - 2026-12-17
 ### Changed
 - **影像工作台（`ImageStudio`）視覺化 Workflow 重構**：比照專案頁面改版為與之一致的三欄式視覺化 AI Workflow 工作流介面：

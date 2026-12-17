@@ -14,12 +14,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
+          cache: "pip"
       - name: Install backend dependencies
         run: |
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
           pip install -r backend/requirements.txt
-      - name: Run pytest suite
+      - name: Cache & prepare yolo11n.pt for real YOLO smoke test
+        uses: actions/cache@v4
+        id: yolo-weights
+        with:
+          path: backend/yolo11n.pt
+          key: yolo11n-weights-v1
+      - name: Download yolo11n.pt if not cached
+        if: steps.yolo-weights.outputs.cache-hit != 'true'
+        working-directory: backend
+        run: python -c "from ultralytics import YOLO; YOLO('yolo11n.pt')"
+      - name: Verify OpenAPI contract and frontend route parity
+        run: python scripts/gen_openapi_types.py --check
+      - name: Run pytest suite (including real YOLO smoke test)
         working-directory: backend
         run: pytest -v tests/test_engine_and_api.py
 

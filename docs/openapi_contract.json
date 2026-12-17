@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloDashboard",
-    "version": "0.7.2"
+    "version": "0.8.0"
   },
   "paths": {
     "/api/projects": {
@@ -273,7 +273,7 @@
           "projects"
         ],
         "summary": "Api Browse Filesystem",
-        "description": "Browse local directories, .pt models, and video files safely for UI file picker.",
+        "description": "Browse authorized project/media directories, .pt models, and video files safely.",
         "operationId": "api_browse_filesystem_api_projects_utils_browse_get",
         "parameters": [
           {
@@ -792,7 +792,7 @@
           "runs"
         ],
         "summary": "Api Recompute Run",
-        "description": "Re-evaluate all videos in a run using cached detections without re-running YOLO.",
+        "description": "Re-evaluate cached detections into a NEW immutable run version without overwriting source snapshot/events.",
         "operationId": "api_recompute_run_api_runs__run_id__recompute_post",
         "parameters": [
           {
@@ -1766,6 +1766,98 @@
         }
       }
     },
+    "/api/runs/{run_id}/export-gt": {
+      "get": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Api Export Run Gt",
+        "description": "Export all Ground Truth annotations for a run as portable JSON keyed by video filename.",
+        "operationId": "api_export_run_gt_api_runs__run_id__export_gt_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/import-gt": {
+      "post": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Api Import Run Gt",
+        "description": "Import portable Ground Truth annotations into a run matched by video filename.",
+        "operationId": "api_import_run_gt_api_runs__run_id__import_gt_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroundTruthImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/image/models": {
       "get": {
         "tags": [
@@ -2389,6 +2481,74 @@
         ],
         "title": "GroundTruthCreateRequest"
       },
+      "GroundTruthImportItem": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "default": "alert"
+          },
+          "start_sec": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Start Sec"
+          },
+          "end_sec": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "End Sec"
+          },
+          "start_frame": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Frame",
+            "default": 0
+          },
+          "end_frame": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Frame",
+            "default": 0
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "start_sec",
+          "end_sec"
+        ],
+        "title": "GroundTruthImportItem"
+      },
+      "GroundTruthImportRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroundTruthImportItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "replace_existing": {
+            "type": "boolean",
+            "title": "Replace Existing",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "GroundTruthImportRequest"
+      },
       "GroundTruthUpdateRequest": {
         "properties": {
           "label": {
@@ -2830,6 +2990,20 @@
             ],
             "title": "Params"
           },
+          "overrides": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RuleParamOverride"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overrides"
+          },
           "sync_project": {
             "type": "boolean",
             "title": "Sync Project",
@@ -2838,6 +3012,25 @@
         },
         "type": "object",
         "title": "RecomputeRunRequest"
+      },
+      "RuleParamOverride": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "params"
+        ],
+        "title": "RuleParamOverride"
       },
       "SaveRuleFileRequest": {
         "properties": {
