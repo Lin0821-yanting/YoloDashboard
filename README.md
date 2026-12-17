@@ -1,6 +1,6 @@
 # YoloDashboard Studio (`v0.6.0`)
 
-> YOLO 推論快取與規則邏輯除錯、量化評估與結果檢閱平台（[規格與開發書](專案開發書.md) · [架構決策](docs/DECISIONS.md) · [分工與數據報告](docs/WBS_AND_REPORT.md) · [變更紀錄](CHANGELOG.md)）。
+> YOLO 推論快取與規則邏輯除錯、量化評估與結果檢閱平台（[規格與開發書](專案開發書.md) · [架構決策](docs/DECISIONS.md) · [分工與數據報告](docs/WBS_AND_REPORT.md) · [實際測試流程](docs/TESTING_GUIDE.md) · [變更紀錄](CHANGELOG.md)）。
 
 ## 核心工程價值
 1. **推論與規則解耦（Cache & Replay）**：YOLO 偵測與追蹤只需執行一次，所有影格結果落地為輕量 `.jsonl` 快取；後續修改門檻、停留秒數、ROI 或自訂 Python 規則時，整批重算僅需數十至數百毫秒，免去重複等待耗時的模型推論。
@@ -67,4 +67,4 @@ npm run build
 - `backend/app/engine/`：`inference.py`（Session 隔離推論）、`runner.py`（WS 控制、非同步串流讀幀與 Ring Buffer）、`cache.py`、`evaluation.py`（GT 評估、參數掃描、Run 對比、跳幀基準）。
 - `backend/app/rules/`：`base.py` SDK、`builtin.py`（含 `ThresholdFilterRule`、`RoiZoneRule`、`LineCrossingRule`、`ObjectRelationRule`、`LitteringRule`）。
 - `frontend/src/pages/`：`ProjectsPage`、`LiveStudio`、`BatchReviewCenter`（合併檢閱／標註／多宮格／PR 調參）、`ImageStudio`。
-- `docs/`：`DECISIONS.md`、`WBS_AND_REPORT.md`。
+- `docs/`：`DECISIONS.md`、`WBS_AND_REPORT.md`、`TESTING_GUIDE.md`。
