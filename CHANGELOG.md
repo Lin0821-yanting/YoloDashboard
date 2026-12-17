@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.9.0] - 2026-12-17
+### Changed
+- **跨行業易用性與全站 Studio Glass 視覺統一改版**：
+  - **跨行業場景範本庫（`projectTemplates.ts`, `ProjectsPage.tsx`）**：新增視覺化「行業範本庫」卡片選單，涵蓋 **倉儲禁區安防、零售人流統計、交通違停＋車流雙規則、工地／廠區安全帽檢查、產線防抖、環境亂丟物稽查與純偵測探索** 7 大跨產業工作流；流程畫布各步驟加入「✓ 已就緒／待設定／⚠ 缺 ROI」即時檢核徽章。
+  - **無門檻參數編輯與一鍵類別膠囊（`ruleLabels.ts`, `WorkflowInspector.tsx`）**：提供雙語直覺中文標籤、常見目標類別快捷選取按鈕（行人/汽機車/背包/瓶罐/安全帽），以及未畫 ROI 警示一鍵跳轉畫布按鈕。
+  - **即時監控室現代化改版（`LiveStudio.tsx`）**：全面對齊 Studio Glass 設計語系、修正空狀態提示並內建現有專案快速啟動清單、即時規則指標 KPI 條（偵測數／FPS／觸發事件），以及暫停調參的中文下拉與標籤化介面。
+  - **結果檢閱台可攜式 GT 與溯源（`BatchReviewCenter.tsx`, `RunCompareModal.tsx`）**：新增瀏覽器直接「匯出 GT JSON」與「匯入 GT JSON」（相容 `eval/gt_newtaipei_28.json` 格式）、重算版本顯示 `衍生自 #parent · 對比原版` 捷徑，以及頂部交互式「4 步驟使用指南」彈窗（`App.tsx`）。
+
 ## [v0.8.0] - 2026-12-17
 ### Fixed
 - **非破壞性版本重算（保留不可變快照）**：重構 `POST /api/runs/{id}/recompute`，每次重算改為建立一筆新 `recompute` Run（記錄 `parent_run_id`）並複製 GT 標註至新版本，不再覆寫原始 Run 的事件與 `config_snapshot`，確保 `Run A vs Run B` 差異對比完整成立。
