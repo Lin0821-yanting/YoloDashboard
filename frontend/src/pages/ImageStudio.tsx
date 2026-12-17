@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown,
   Camera,
   Cpu,
   Film,
@@ -32,15 +31,6 @@ import {
 } from "../types";
 
 const VIDEO_EXT_RE = /\.(mp4|avi|mov|mkv|wmv|m4v|webm)$/i;
-
-const FlowConnector: React.FC = () => (
-  <div className="flex justify-center py-1">
-    <div className="flex flex-col items-center">
-      <div className="h-2.5 w-0.5 bg-indigo-200" />
-      <ArrowDown className="-mt-1 h-3.5 w-3.5 text-indigo-400" />
-    </div>
-  </div>
-);
 
 export const ImageStudio: React.FC = () => {
   const [catalog, setCatalog] = useState<ImageModelsResponse | null>(null);
@@ -832,41 +822,57 @@ export const ImageStudio: React.FC = () => {
           onDragStartBlock={setDraggingBlock}
         />
 
-        {/* Center: Clean Visual Pipeline + Inline Focused Node Controls */}
+        {/* Center: Optical Spine Visual Pipeline + Inline Focused Node Controls */}
         <main
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleDropPaletteOrFile}
-          className="studio-panel col-span-4 flex flex-col overflow-y-auto p-3.5"
+          className="studio-panel col-span-4 flex flex-col overflow-y-auto p-4"
           style={{
-            backgroundImage: "radial-gradient(#e4e4e7 1px, transparent 1px)",
-            backgroundSize: "16px 16px",
+            backgroundImage: "radial-gradient(rgba(148,163,184,0.28) 1px, transparent 1px)",
+            backgroundSize: "18px 18px",
           }}
         >
-          <div className="mb-2.5 flex items-center justify-between">
+          <div className="mb-3 flex items-center justify-between">
             <div>
-              <h2 className="text-xs font-bold tracking-tight text-zinc-900">影像辨識流程 (Pipeline)</h2>
-              <p className="text-[10px] text-zinc-400">點選步驟即可展開微調，或從左側拖拉積木串接</p>
+              <h2 className="text-xs font-extrabold tracking-tight text-slate-900">
+                OPTICAL IMAGE PIPELINE
+              </h2>
+              <p className="text-[10px] text-slate-400">點選步驟展開微調，或從左側拖拉積木串接</p>
             </div>
           </div>
 
-          <div className="space-y-0.5 pb-4">
+          <div className="relative space-y-3 pb-4 pl-8">
+            <div className="pointer-events-none absolute bottom-8 left-[13px] top-5 w-0.5 rounded-full bg-gradient-to-b from-sky-400 via-blue-500 to-slate-700 opacity-50" />
+
             {/* Step 1: Media Input Node */}
-            <div
-              onClick={() => setActiveNode("input")}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("input");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={handleDropPaletteOrFile}
-              className={`cursor-pointer rounded-2xl border bg-white p-3 shadow-xs transition ${
-                activeNode === "input"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "input" || draggingBlock?.category === "input"
-                  ? "border-sky-400 bg-sky-50/40 ring-2 ring-sky-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  activeNode === "input"
+                    ? "border-blue-600 bg-slate-900 text-blue-300 ring-4 ring-blue-500/15"
+                    : imageQueue.length > 0 || videoFile || videoSourceUri.trim()
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                01
+              </span>
+              <div
+                onClick={() => setActiveNode("input")}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("input");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={handleDropPaletteOrFile}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  activeNode === "input"
+                    ? "border-blue-500 ring-2 ring-blue-500/20"
+                    : hoverStage === "input" || draggingBlock?.category === "input"
+                    ? "border-sky-400 bg-sky-50/40 ring-2 ring-sky-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
@@ -992,26 +998,37 @@ export const ImageStudio: React.FC = () => {
                 </div>
               )}
             </div>
-
-            <FlowConnector />
+            </div>
 
             {/* Step 2: Preprocessing Pipeline Node */}
-            <div
-              onClick={() => setActiveNode("preprocess")}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("preprocess");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={handleDropPaletteOrFile}
-              className={`cursor-pointer rounded-2xl border bg-white p-3 shadow-xs transition ${
-                activeNode === "preprocess"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "preprocess" || draggingBlock?.category === "preprocess"
-                  ? "border-indigo-400 bg-indigo-50/40 ring-2 ring-indigo-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  activeNode === "preprocess"
+                    ? "border-indigo-600 bg-slate-900 text-indigo-300 ring-4 ring-indigo-500/15"
+                    : enabledOpsCount > 0
+                    ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                02
+              </span>
+              <div
+                onClick={() => setActiveNode("preprocess")}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("preprocess");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={handleDropPaletteOrFile}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  activeNode === "preprocess"
+                    ? "border-indigo-500 ring-2 ring-indigo-500/20"
+                    : hoverStage === "preprocess" || draggingBlock?.category === "preprocess"
+                    ? "border-indigo-400 bg-indigo-50/40 ring-2 ring-indigo-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
@@ -1179,26 +1196,35 @@ export const ImageStudio: React.FC = () => {
                 </div>
               )}
             </div>
-
-            <FlowConnector />
+            </div>
 
             {/* Step 3: YOLO Model & Thresholds Node */}
-            <div
-              onClick={() => setActiveNode("model")}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("model");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={handleDropPaletteOrFile}
-              className={`cursor-pointer rounded-2xl border bg-white p-3 shadow-xs transition ${
-                activeNode === "model"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "model" || draggingBlock?.category === "model"
-                  ? "border-zinc-500 bg-zinc-50 ring-2 ring-zinc-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  activeNode === "model"
+                    ? "border-blue-600 bg-slate-900 text-blue-300 ring-4 ring-blue-500/15"
+                    : "border-slate-200 bg-white text-slate-600"
+                }`}
+              >
+                03
+              </span>
+              <div
+                onClick={() => setActiveNode("model")}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("model");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={handleDropPaletteOrFile}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  activeNode === "model"
+                    ? "border-blue-500 ring-2 ring-blue-500/20"
+                    : hoverStage === "model" || draggingBlock?.category === "model"
+                    ? "border-slate-500 bg-slate-50 ring-2 ring-slate-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-zinc-900 text-white">
@@ -1344,6 +1370,7 @@ export const ImageStudio: React.FC = () => {
                   </div>
                 </div>
               )}
+            </div>
             </div>
           </div>
         </main>

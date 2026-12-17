@@ -5,21 +5,30 @@
 @layer base {
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    background-image: radial-gradient(
-      ellipse 80% 50% at 50% -15%,
-      rgba(99, 102, 241, 0.07),
-      transparent 70%
-    );
+    background-color: #f1f4f9;
+    background-image:
+      radial-gradient(ellipse 65% 45% at 15% -5%, rgba(37, 99, 235, 0.08), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 88% 105%, rgba(16, 185, 129, 0.06), transparent 60%),
+      radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 22px 22px;
   }
 }
 
 @layer components {
   .studio-panel {
-    @apply rounded-2xl border border-zinc-200/75 bg-white/95 shadow-studio backdrop-blur-sm;
+    @apply rounded-[20px] border border-slate-200/80 bg-white/90 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.05),0_12px_32px_-12px_rgba(15,23,42,0.07)] backdrop-blur-md;
+  }
+
+  .studio-bento {
+    @apply rounded-[22px] border border-slate-200/80 bg-white/95 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.04),0_10px_28px_-10px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300/80 hover:shadow-[0_4px_12px_-2px_rgba(37,99,235,0.08),0_18px_38px_-12px_rgba(15,23,42,0.12)];
   }
 
   .studio-stage {
-    @apply relative overflow-hidden rounded-2xl border border-zinc-900/10 bg-[#0B0F17] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_-12px_rgba(15,23,42,0.28)];
+    @apply relative overflow-hidden rounded-[20px] border border-slate-900/15 bg-[#080C15] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_18px_42px_-16px_rgba(15,23,42,0.42)];
+  }
+
+  .glass-pill-dark {
+    @apply border border-white/10 bg-slate-900/75 text-white backdrop-blur-md;
   }
 }
 
@@ -31,9 +40,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.25);
+  background: rgba(100, 116, 139, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.45);
+  background: rgba(100, 116, 139, 0.45);
 }

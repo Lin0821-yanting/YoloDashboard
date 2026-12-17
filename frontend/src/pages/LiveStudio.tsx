@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, createLiveSocket } from "../api/client";
 import { CanvasOverlay } from "../components/CanvasOverlay";
+import { ViewfinderReticles } from "../components/ViewfinderReticles";
 import { LiveFramePayload, OverlayItem, Project, RoiItem } from "../types";
 import { getNextRoiName } from "../utils/roiNaming";
 import { formatRuleParamLabel } from "../utils/ruleLabels";
@@ -432,6 +433,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
         {/* Obsidian Media Stage */}
         <div className="studio-stage flex flex-1 items-center justify-center">
+          <ViewfinderReticles label={isPaused ? "PAUSED · STEP DEBUG HUD" : "LIVE TELEMETRY STREAM"} />
           {frameData?.frame_jpeg_b64 ? (
             <div className="relative max-h-full max-w-full">
               <img

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Pentagon, Slash, Trash2 } from "lucide-react";
 import { CanvasOverlay } from "./CanvasOverlay";
+import { ViewfinderReticles } from "./ViewfinderReticles";
 import { RoiItem } from "../types";
 import { getNextRoiName } from "../utils/roiNaming";
 
@@ -130,6 +131,15 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
 
       {/* Interactive Drawing Canvas */}
       <div className="studio-stage flex items-center justify-center rounded-xl">
+        <ViewfinderReticles
+          label={
+            drawMode === "none"
+              ? "ROI GEOMETRY CANVAS"
+              : drawMode === "polygon"
+              ? "DRAW POLYGON ROI"
+              : "DRAW VIRTUAL LINE"
+          }
+        />
         {previewBase64 ? (
           <div className="relative inline-block">
             <img

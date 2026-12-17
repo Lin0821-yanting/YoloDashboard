@@ -23,6 +23,7 @@ import { CanvasOverlay } from "../components/CanvasOverlay";
 import { EvalSweepModal } from "../components/EvalSweepModal";
 import { MultiGridWall } from "../components/MultiGridWall";
 import { RunCompareModal } from "../components/RunCompareModal";
+import { ViewfinderReticles } from "../components/ViewfinderReticles";
 import {
   GroundTruthEvent,
   PlaybackFrame,
@@ -1473,6 +1474,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
 
             {/* Obsidian Cinema Video Stage */}
             <div className="studio-stage flex flex-1 items-center justify-center">
+              <ViewfinderReticles label={compatMode ? "COMPAT STREAM · HUD" : "REVIEW STAGE · HUD"} />
               {currentVideoId ? (
                 <div key={`${currentVideoId}-${compatMode ? "compat" : "native"}`} className="relative max-h-full max-w-full">
                   {compatMode ? (

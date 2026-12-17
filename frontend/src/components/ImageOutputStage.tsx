@@ -25,6 +25,7 @@ import {
   QuickVideoSummary,
 } from "../types";
 import { DetectionSpotlightOverlay } from "./DetectionSpotlightOverlay";
+import { ViewfinderReticles } from "./ViewfinderReticles";
 
 export type ImageMediaTab = "images" | "video";
 export type ImageViewMode = "annotated" | "preprocessed" | "compare" | "grid";
@@ -469,7 +470,8 @@ export const ImageOutputStage: React.FC<ImageOutputStageProps> = ({
               )}
             </div>
           ) : viewMode === "preprocessed" && activeImage.preprocessedB64 ? (
-            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-[#0B0F17]">
+            <div className="studio-stage flex flex-1 items-center justify-center">
+              <ViewfinderReticles label="PREPROCESS OPTICAL" />
               <div className="relative inline-block" style={zoomTransformStyle}>
                 <img
                   src={`data:image/jpeg;base64,${activeImage.preprocessedB64}`}
@@ -487,7 +489,8 @@ export const ImageOutputStage: React.FC<ImageOutputStageProps> = ({
               </div>
             </div>
           ) : activeImage.result?.annotated_jpeg_b64 ? (
-            <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-[#0B0F17]">
+            <div className="studio-stage flex flex-1 items-center justify-center">
+              <ViewfinderReticles label={`VISION STAGE · ${activeImage.result.task.toUpperCase()}`} />
               <div className="relative inline-block" style={zoomTransformStyle}>
                 <img
                   src={`data:image/jpeg;base64,${activeImage.result.annotated_jpeg_b64}`}
@@ -503,12 +506,14 @@ export const ImageOutputStage: React.FC<ImageOutputStageProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex flex-1 items-center justify-center rounded-xl bg-[#0B0F17]">
+            <div className="studio-stage flex flex-1 items-center justify-center">
+              <ViewfinderReticles label="RAW INPUT STAGE" />
               <img src={activeImage.previewUrl} alt="Original" className="max-h-[52vh] max-w-full object-contain" />
             </div>
           )
         ) : isVideoReplayReady && videoSessionId && activeReplayFrame ? (
-          <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-[#0B0F17]">
+          <div className="studio-stage flex flex-1 items-center justify-center">
+            <ViewfinderReticles label="REPLAY STREAM · HUD" />
             <div className="relative inline-block" style={zoomTransformStyle}>
               <img
                 src={api.quickVideoFrameUrl(
@@ -529,7 +534,8 @@ export const ImageOutputStage: React.FC<ImageOutputStageProps> = ({
           </div>
         ) : !videoFrame ? (
           videoPreviewUrl && videoState !== "starting" ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#0B0F17] p-2">
+            <div className="studio-stage flex flex-1 flex-col items-center justify-center gap-2 p-2">
+              <ViewfinderReticles label="VIDEO SOURCE PREVIEW" />
               <video src={videoPreviewUrl} controls className="max-h-[48vh] w-auto rounded" />
             </div>
           ) : (
@@ -543,7 +549,8 @@ export const ImageOutputStage: React.FC<ImageOutputStageProps> = ({
             </div>
           )
         ) : (
-          <div className="flex flex-1 items-center justify-center overflow-hidden rounded-xl bg-[#0B0F17]">
+          <div className="studio-stage flex flex-1 items-center justify-center">
+            <ViewfinderReticles label="LIVE INFERENCE HUD" />
             <div className="relative inline-block" style={zoomTransformStyle}>
               <img
                 src={`data:image/jpeg;base64,${

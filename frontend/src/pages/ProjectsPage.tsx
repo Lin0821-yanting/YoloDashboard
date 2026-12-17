@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  ArrowDown,
   ChevronDown,
   Copy,
   Cpu,
@@ -48,6 +47,8 @@ interface ProjectsPageProps {
   onStartRun: (projectId: string) => Promise<void>;
   onOpenBatchRun?: (runId: string) => void;
   deviceInfo?: DeviceInfo | null;
+  initialTemplate?: ProjectTemplate | null;
+  onConsumeInitialTemplate?: () => void;
 }
 
 const DEFAULT_FORM: WorkflowFormState = {
@@ -80,15 +81,6 @@ function summarizeRuleParams(params: Record<string, string | number | boolean>):
   return parts.slice(0, 4).join(" · ") || "點擊右側微調參數";
 }
 
-const FlowArrow: React.FC = () => (
-  <div className="flex justify-center py-1">
-    <div className="flex flex-col items-center">
-      <div className="h-3 w-0.5 bg-indigo-200" />
-      <ArrowDown className="-mt-1 h-3.5 w-3.5 text-indigo-400" />
-    </div>
-  </div>
-);
-
 export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   projects,
   selectedProjectId,
@@ -97,6 +89,8 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   onStartRun,
   onOpenBatchRun,
   deviceInfo,
+  initialTemplate,
+  onConsumeInitialTemplate,
 }) => {
   const [opsCatalog, setOpsCatalog] = useState<ImageOpCatalogItem[]>([]);
   const [rules, setRules] = useState<RuleMeta[]>([]);
@@ -198,6 +192,36 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         .catch(() => setProjectRuns([]));
     }
   }, [selectedProject, isCreating]);
+
+  useEffect(() => {
+    if (!initialTemplate) return;
+    setIsCreating(true);
+    setForm((prev) => ({
+      ...prev,
+      name: initialTemplate.title,
+      model_path: localModels[0]?.path || initialTemplate.recommendedModel,
+      conf_threshold: initialTemplate.confThreshold,
+      tracker: initialTemplate.tracker,
+    }));
+    setPreprocessOps([]);
+    setRois(
+      initialTemplate.defaultRois.map((r) => ({
+        ...r,
+        points: r.points.map((p) => [...p] as [number, number]),
+      }))
+    );
+    setRuleConfigs(
+      initialTemplate.rules.map((r) => ({ ...r, params: { ...r.params } }))
+    );
+    setPreflight(null);
+    setNoticeMsg(`已載入「${initialTemplate.title}」範本，請設定影片來源後即可啟動執行！`);
+    if (initialTemplate.rules.length > 0) {
+      setSelection({ kind: "rule", ruleId: initialTemplate.rules[0].rule_id });
+    } else {
+      setSelection({ kind: "source" });
+    }
+    onConsumeInitialTemplate?.();
+  }, [initialTemplate]);
 
   const opsCatalogMap = useMemo(() => {
     const map: Record<string, ImageOpCatalogItem> = {};
@@ -737,46 +761,63 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           }}
         />
 
-        {/* Center: Clean Visual Connected Workflow Canvas */}
+        {/* Center: Optical Spine Connected Workflow Canvas */}
         <main
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => handleCanvasDrop(e)}
           className="studio-panel col-span-5 flex flex-col overflow-y-auto p-4"
           style={{
-            backgroundImage: "radial-gradient(#e4e4e7 1px, transparent 1px)",
-            backgroundSize: "16px 16px",
+            backgroundImage: "radial-gradient(rgba(148,163,184,0.28) 1px, transparent 1px)",
+            backgroundSize: "18px 18px",
           }}
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3.5 flex items-center justify-between">
             <div>
-              <h2 className="text-xs font-bold tracking-tight text-zinc-900">流程畫布 (Pipeline)</h2>
-              <p className="text-[10px] text-zinc-400">
-                點選任一節點即可在右側微調參數，或將左側積木拖入對應步驟
+              <h2 className="text-xs font-extrabold tracking-tight text-slate-900">
+                OPTICAL WORKFLOW PIPELINE
+              </h2>
+              <p className="text-[10px] text-slate-400">
+                點選任一步驟節點在右側微調參數，或由左側拖入模組積木串接
               </p>
             </div>
-            <span className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 font-mono text-[10px] text-zinc-500">
+            <span className="rounded-full border border-slate-200/80 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 shadow-sm">
               {enabledOpsCount} 前處理 · {rois.length} ROI · {enabledRulesCount} 規則
             </span>
           </div>
 
-          <div className="mx-auto w-full max-w-xl pb-4">
+          <div className="relative mx-auto w-full max-w-xl space-y-3 pb-4 pl-8">
+            {/* Continuous Optical Spine Vertical Track */}
+            <div className="pointer-events-none absolute bottom-8 left-[13px] top-5 w-0.5 rounded-full bg-gradient-to-b from-sky-400 via-blue-500 to-emerald-400 opacity-50" />
+
             {/* Step 1: Source */}
-            <div
-              onClick={() => setSelection({ kind: "source" })}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("source");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={(e) => handleCanvasDrop(e, "source")}
-              className={`cursor-pointer rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                selection.kind === "source"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "source" || draggingBlock?.category === "source"
-                  ? "border-sky-400 bg-sky-50/40 ring-2 ring-sky-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "source"
+                    ? "border-blue-600 bg-slate-900 text-blue-300 ring-4 ring-blue-500/15"
+                    : hasSourceReady
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                01
+              </span>
+              <div
+                onClick={() => setSelection({ kind: "source" })}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("source");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={(e) => handleCanvasDrop(e, "source")}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  selection.kind === "source"
+                    ? "border-blue-500 ring-2 ring-blue-500/20"
+                    : hoverStage === "source" || draggingBlock?.category === "source"
+                    ? "border-sky-400 bg-sky-50/40 ring-2 ring-sky-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
@@ -809,29 +850,40 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-medium text-indigo-600">設定 →</span>
+                <span className="text-[10px] font-medium text-blue-600">設定 →</span>
               </div>
             </div>
-
-            <FlowArrow />
+            </div>
 
             {/* Step 2: Preprocess Pipeline */}
-            <div
-              onClick={() => setSelection({ kind: "preprocess" })}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("preprocess");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={(e) => handleCanvasDrop(e, "preprocess")}
-              className={`cursor-pointer rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                selection.kind === "preprocess"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "preprocess" || draggingBlock?.category === "preprocess"
-                  ? "border-indigo-400 bg-indigo-50/40 ring-2 ring-indigo-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "preprocess"
+                    ? "border-indigo-600 bg-slate-900 text-indigo-300 ring-4 ring-indigo-500/15"
+                    : enabledOpsCount > 0
+                    ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                02
+              </span>
+              <div
+                onClick={() => setSelection({ kind: "preprocess" })}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("preprocess");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={(e) => handleCanvasDrop(e, "preprocess")}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  selection.kind === "preprocess"
+                    ? "border-indigo-500 ring-2 ring-indigo-500/20"
+                    : hoverStage === "preprocess" || draggingBlock?.category === "preprocess"
+                    ? "border-indigo-400 bg-indigo-50/40 ring-2 ring-indigo-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
@@ -903,23 +955,32 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="mt-2.5 rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-2 text-center text-[11px] text-zinc-400">
+                <div className="mt-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-2 text-center text-[11px] text-slate-400">
                   從左側拖入「CLAHE 提亮 / 高斯模糊 / 銳化」至此串接
                 </div>
               )}
             </div>
-
-            <FlowArrow />
+            </div>
 
             {/* Step 3: YOLO Detection & Tracking */}
-            <div
-              onClick={() => setSelection({ kind: "model" })}
-              className={`cursor-pointer rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                selection.kind === "model"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "model"
+                    ? "border-blue-600 bg-slate-900 text-blue-300 ring-4 ring-blue-500/15"
+                    : "border-slate-200 bg-white text-slate-600"
+                }`}
+              >
+                03
+              </span>
+              <div
+                onClick={() => setSelection({ kind: "model" })}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  selection.kind === "model"
+                    ? "border-blue-500 ring-2 ring-blue-500/20"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-zinc-900 text-white">
@@ -939,29 +1000,40 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] font-medium text-indigo-600">微調 →</span>
+                <span className="text-[10px] font-medium text-blue-600">微調 →</span>
               </div>
             </div>
-
-            <FlowArrow />
+            </div>
 
             {/* Step 4: ROI & Virtual Line */}
-            <div
-              onClick={() => setSelection({ kind: "roi" })}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("roi");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={(e) => handleCanvasDrop(e, "roi")}
-              className={`cursor-pointer rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                selection.kind === "roi"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : hoverStage === "roi" || draggingBlock?.category === "roi"
-                  ? "border-violet-400 bg-violet-50/40 ring-2 ring-violet-200"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "roi"
+                    ? "border-violet-600 bg-slate-900 text-violet-300 ring-4 ring-violet-500/15"
+                    : rois.length > 0
+                    ? "border-violet-300 bg-violet-50 text-violet-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                04
+              </span>
+              <div
+                onClick={() => setSelection({ kind: "roi" })}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("roi");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={(e) => handleCanvasDrop(e, "roi")}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  selection.kind === "roi"
+                    ? "border-violet-500 ring-2 ring-violet-500/20"
+                    : hoverStage === "roi" || draggingBlock?.category === "roi"
+                    ? "border-violet-400 bg-violet-50/40 ring-2 ring-violet-200"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
@@ -1021,28 +1093,39 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="mt-2.5 rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-2 text-center text-[11px] text-zinc-400">
+                <div className="mt-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-2 text-center text-[11px] text-slate-400">
                   免畫區域也可略過；拖入左側 ROI／越線可開啟畫布標記
                 </div>
               )}
             </div>
-
-            <FlowArrow />
+            </div>
 
             {/* Step 5: Connected Rules */}
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setHoverStage("rule");
-              }}
-              onDragLeave={() => setHoverStage(null)}
-              onDrop={(e) => handleCanvasDrop(e, "rule")}
-              className={`rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                hoverStage === "rule" || draggingBlock?.category === "rule"
-                  ? "border-rose-400 bg-rose-50/35 ring-2 ring-rose-200"
-                  : "border-zinc-200/90"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "rule"
+                    ? "border-rose-600 bg-slate-900 text-rose-300 ring-4 ring-rose-500/15"
+                    : enabledRulesCount > 0
+                    ? "border-rose-300 bg-rose-50 text-rose-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                05
+              </span>
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setHoverStage("rule");
+                }}
+                onDragLeave={() => setHoverStage(null)}
+                onDrop={(e) => handleCanvasDrop(e, "rule")}
+                className={`rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  hoverStage === "rule" || draggingBlock?.category === "rule"
+                    ? "border-rose-400 bg-rose-50/35 ring-2 ring-rose-200"
+                    : "border-slate-200/90"
+                }`}
+              >
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
@@ -1110,23 +1193,34 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   })}
                 </div>
               ) : (
-                <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-3 py-3 text-center text-[11px] text-zinc-400">
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-3 text-center text-[11px] text-slate-400">
                   將左側「ROI 停留 / 越線計數 / 自訂 .py 規則」拖入此區（不串接規則＝純偵測框模式）
                 </div>
               )}
             </div>
-
-            <FlowArrow />
+            </div>
 
             {/* Step 6: Preflight & Execution History */}
-            <div
-              onClick={() => setSelection({ kind: "preflight" })}
-              className={`cursor-pointer rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-                selection.kind === "preflight"
-                  ? "border-indigo-500 ring-2 ring-indigo-500/20"
-                  : "border-zinc-200/90 hover:border-zinc-300"
-              }`}
-            >
+            <div className="relative">
+              <span
+                className={`absolute -left-8 top-4 flex h-7 w-7 items-center justify-center rounded-xl border font-mono text-[10px] font-extrabold shadow-sm transition ${
+                  selection.kind === "preflight"
+                    ? "border-emerald-600 bg-slate-900 text-emerald-300 ring-4 ring-emerald-500/15"
+                    : preflight?.ready
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                    : "border-slate-200 bg-white text-slate-500"
+                }`}
+              >
+                06
+              </span>
+              <div
+                onClick={() => setSelection({ kind: "preflight" })}
+                className={`cursor-pointer rounded-2xl border bg-white/95 p-3.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] transition ${
+                  selection.kind === "preflight"
+                    ? "border-emerald-500 ring-2 ring-emerald-500/20"
+                    : "border-slate-200/90 hover:border-slate-300"
+                }`}
+              >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div
@@ -1149,8 +1243,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     </div>
                   </div>
                 </div>
-                <span className="text-[10px] font-medium text-indigo-600">紀錄 →</span>
+                <span className="text-[10px] font-medium text-blue-600">紀錄 →</span>
               </div>
+            </div>
             </div>
           </div>
         </main>
