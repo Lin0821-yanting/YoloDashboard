@@ -1,0 +1,9 @@
+﻿model,imgsz,frame_stride,mode,total_frames,yolo_calls,pure_yolo_sec,e2e_wall_sec,pure_yolo_effective_fps,e2e_effective_fps,cache_recompute_ms,total_alerts,alert_retention_vs_1x
+yolo11n.pt,480,1,measured,929,929,57.87,66.91,16.05,13.89,26.91,2,1.0
+yolo11n.pt,480,2,measured,929,465,27.98,37.14,33.2,25.01,25.84,2,1.0
+yolo11n.pt,480,3,measured,929,311,16.6,24.68,55.97,37.64,27.04,2,1.0
+yolo11n.pt,480,5,measured,929,186,9.94,17.99,93.47,51.63,25.72,2,1.0
+yolo11m.pt,480,1,measured,929,929,191.08,198.56,4.86,4.68,33.77,3,1.0
+yolo11m.pt,480,2,measured,929,465,95.75,103.66,9.7,8.96,31.13,3,1.0
+yolo11m.pt,480,3,measured,929,311,65.01,73.2,14.29,12.69,35.25,3,1.0
+yolo11m.pt,480,5,measured,929,186,36.63,44.64,25.36,20.81,33.79,3,1.0

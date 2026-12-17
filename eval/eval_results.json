@@ -1,0 +1,604 @@
+{
+  "run_id_cached_detections": "dd63c324-262a-4538-9bf6-4bbf7a964a76",
+  "model": "yolo11m.pt (COCO-80 pretrained)",
+  "capture_settings": {
+    "imgsz": 480,
+    "frame_stride": 3,
+    "conf_threshold": 0.25
+  },
+  "eval_criteria": {
+    "iou_threshold": 0.5,
+    "tolerance_sec": 0.0
+  },
+  "tune_split": {
+    "clip_count": 18,
+    "gt_roi_intervals": 4,
+    "roi_combo_count": 25,
+    "roi_sweep_ms": 4458.93,
+    "roi_avg_single_eval_ms": 178.36,
+    "roi_grid_pr_auc": 1.0,
+    "best_params_from_tune": {
+      "params": {
+        "min_conf": 0.25,
+        "dwell_seconds": 0.5
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "pred_count": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "elapsed_ms": 178.58
+    },
+    "all_tune_combos": [
+      {
+        "params": {
+          "min_conf": 0.25,
+          "dwell_seconds": 0.5
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 178.58
+      },
+      {
+        "params": {
+          "min_conf": 0.25,
+          "dwell_seconds": 1.0
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 173.4
+      },
+      {
+        "params": {
+          "min_conf": 0.25,
+          "dwell_seconds": 1.5
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 183.46
+      },
+      {
+        "params": {
+          "min_conf": 0.25,
+          "dwell_seconds": 2.5
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 186.34
+      },
+      {
+        "params": {
+          "min_conf": 0.25,
+          "dwell_seconds": 4.0
+        },
+        "tp": 3,
+        "fp": 1,
+        "fn": 1,
+        "pred_count": 4,
+        "precision": 0.75,
+        "recall": 0.75,
+        "f1": 0.75,
+        "elapsed_ms": 180.79
+      },
+      {
+        "params": {
+          "min_conf": 0.35,
+          "dwell_seconds": 0.5
+        },
+        "tp": 4,
+        "fp": 1,
+        "fn": 0,
+        "pred_count": 5,
+        "precision": 0.8,
+        "recall": 1.0,
+        "f1": 0.8889,
+        "elapsed_ms": 179.88
+      },
+      {
+        "params": {
+          "min_conf": 0.35,
+          "dwell_seconds": 1.0
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 176.07
+      },
+      {
+        "params": {
+          "min_conf": 0.35,
+          "dwell_seconds": 1.5
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 184.9
+      },
+      {
+        "params": {
+          "min_conf": 0.35,
+          "dwell_seconds": 2.5
+        },
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "pred_count": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "elapsed_ms": 178.49
+      },
+      {
+        "params": {
+          "min_conf": 0.35,
+          "dwell_seconds": 4.0
+        },
+        "tp": 3,
+        "fp": 1,
+        "fn": 1,
+        "pred_count": 4,
+        "precision": 0.75,
+        "recall": 0.75,
+        "f1": 0.75,
+        "elapsed_ms": 194.73
+      },
+      {
+        "params": {
+          "min_conf": 0.45,
+          "dwell_seconds": 0.5
+        },
+        "tp": 3,
+        "fp": 8,
+        "fn": 1,
+        "pred_count": 11,
+        "precision": 0.2727,
+        "recall": 0.75,
+        "f1": 0.4,
+        "elapsed_ms": 186.28
+      },
+      {
+        "params": {
+          "min_conf": 0.45,
+          "dwell_seconds": 1.0
+        },
+        "tp": 3,
+        "fp": 4,
+        "fn": 1,
+        "pred_count": 7,
+        "precision": 0.4286,
+        "recall": 0.75,
+        "f1": 0.5455,
+        "elapsed_ms": 192.56
+      },
+      {
+        "params": {
+          "min_conf": 0.45,
+          "dwell_seconds": 1.5
+        },
+        "tp": 3,
+        "fp": 4,
+        "fn": 1,
+        "pred_count": 7,
+        "precision": 0.4286,
+        "recall": 0.75,
+        "f1": 0.5455,
+        "elapsed_ms": 176.61
+      },
+      {
+        "params": {
+          "min_conf": 0.45,
+          "dwell_seconds": 2.5
+        },
+        "tp": 3,
+        "fp": 3,
+        "fn": 1,
+        "pred_count": 6,
+        "precision": 0.5,
+        "recall": 0.75,
+        "f1": 0.6,
+        "elapsed_ms": 176.62
+      },
+      {
+        "params": {
+          "min_conf": 0.45,
+          "dwell_seconds": 4.0
+        },
+        "tp": 2,
+        "fp": 3,
+        "fn": 2,
+        "pred_count": 5,
+        "precision": 0.4,
+        "recall": 0.5,
+        "f1": 0.4444,
+        "elapsed_ms": 180.65
+      },
+      {
+        "params": {
+          "min_conf": 0.55,
+          "dwell_seconds": 0.5
+        },
+        "tp": 3,
+        "fp": 8,
+        "fn": 1,
+        "pred_count": 11,
+        "precision": 0.2727,
+        "recall": 0.75,
+        "f1": 0.4,
+        "elapsed_ms": 169.73
+      },
+      {
+        "params": {
+          "min_conf": 0.55,
+          "dwell_seconds": 1.0
+        },
+        "tp": 3,
+        "fp": 5,
+        "fn": 1,
+        "pred_count": 8,
+        "precision": 0.375,
+        "recall": 0.75,
+        "f1": 0.5,
+        "elapsed_ms": 170.39
+      },
+      {
+        "params": {
+          "min_conf": 0.55,
+          "dwell_seconds": 1.5
+        },
+        "tp": 3,
+        "fp": 5,
+        "fn": 1,
+        "pred_count": 8,
+        "precision": 0.375,
+        "recall": 0.75,
+        "f1": 0.5,
+        "elapsed_ms": 174.49
+      },
+      {
+        "params": {
+          "min_conf": 0.55,
+          "dwell_seconds": 2.5
+        },
+        "tp": 3,
+        "fp": 4,
+        "fn": 1,
+        "pred_count": 7,
+        "precision": 0.4286,
+        "recall": 0.75,
+        "f1": 0.5455,
+        "elapsed_ms": 181.08
+      },
+      {
+        "params": {
+          "min_conf": 0.55,
+          "dwell_seconds": 4.0
+        },
+        "tp": 2,
+        "fp": 3,
+        "fn": 2,
+        "pred_count": 5,
+        "precision": 0.4,
+        "recall": 0.5,
+        "f1": 0.4444,
+        "elapsed_ms": 167.31
+      },
+      {
+        "params": {
+          "min_conf": 0.65,
+          "dwell_seconds": 0.5
+        },
+        "tp": 2,
+        "fp": 11,
+        "fn": 2,
+        "pred_count": 13,
+        "precision": 0.1538,
+        "recall": 0.5,
+        "f1": 0.2353,
+        "elapsed_ms": 174.47
+      },
+      {
+        "params": {
+          "min_conf": 0.65,
+          "dwell_seconds": 1.0
+        },
+        "tp": 2,
+        "fp": 8,
+        "fn": 2,
+        "pred_count": 10,
+        "precision": 0.2,
+        "recall": 0.5,
+        "f1": 0.2857,
+        "elapsed_ms": 177.47
+      },
+      {
+        "params": {
+          "min_conf": 0.65,
+          "dwell_seconds": 1.5
+        },
+        "tp": 2,
+        "fp": 7,
+        "fn": 2,
+        "pred_count": 9,
+        "precision": 0.2222,
+        "recall": 0.5,
+        "f1": 0.3077,
+        "elapsed_ms": 175.9
+      },
+      {
+        "params": {
+          "min_conf": 0.65,
+          "dwell_seconds": 2.5
+        },
+        "tp": 2,
+        "fp": 5,
+        "fn": 2,
+        "pred_count": 7,
+        "precision": 0.2857,
+        "recall": 0.5,
+        "f1": 0.3636,
+        "elapsed_ms": 166.12
+      },
+      {
+        "params": {
+          "min_conf": 0.65,
+          "dwell_seconds": 4.0
+        },
+        "tp": 1,
+        "fp": 4,
+        "fn": 3,
+        "pred_count": 5,
+        "precision": 0.2,
+        "recall": 0.25,
+        "f1": 0.2222,
+        "elapsed_ms": 171.71
+      }
+    ]
+  },
+  "test_split_frozen": {
+    "clip_count": 10,
+    "roi_zone_tiou_0_5": {
+      "rule_id": "builtin.roi_zone",
+      "params": {
+        "roi_name": "zone_a",
+        "target_classes": "person",
+        "anchor": "center",
+        "min_conf": 0.25,
+        "dwell_seconds": 0.5
+      },
+      "clip_count": 10,
+      "gt_count": 3,
+      "pred_count": 2,
+      "tp": 1,
+      "fp": 1,
+      "fn": 2,
+      "precision": 0.5,
+      "recall": 0.3333,
+      "f1": 0.4,
+      "elapsed_ms": 94.44
+    },
+    "roi_zone_tiou_0_3": {
+      "rule_id": "builtin.roi_zone",
+      "params": {
+        "roi_name": "zone_a",
+        "target_classes": "person",
+        "anchor": "center",
+        "min_conf": 0.25,
+        "dwell_seconds": 0.5
+      },
+      "clip_count": 10,
+      "gt_count": 3,
+      "pred_count": 2,
+      "tp": 1,
+      "fp": 1,
+      "fn": 2,
+      "precision": 0.5,
+      "recall": 0.3333,
+      "f1": 0.4,
+      "elapsed_ms": 86.62
+    },
+    "roi_zone_per_clip": [
+      {
+        "idx": 19,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_106.5to116.5.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 20,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_120.0to134.0.mp4",
+        "pred_count": 0,
+        "gt_count": 1,
+        "tp": 0,
+        "fp": 0,
+        "fn": 1,
+        "preds": [],
+        "gts": [
+          [
+            4.0,
+            12.5
+          ]
+        ]
+      },
+      {
+        "idx": 21,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_37.5to47.5.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 22,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_47.0to57.0.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 23,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022193000_20261022193959_presence_218_252_littering_1.0to11.0.mp4",
+        "pred_count": 1,
+        "gt_count": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "preds": [
+          [
+            2.807,
+            9.968
+          ]
+        ],
+        "gts": [
+          [
+            2.0,
+            9.9
+          ]
+        ]
+      },
+      {
+        "idx": 24,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022194000_20261022194959_presence_10_46_littering_0.0to36.0.mp4",
+        "pred_count": 1,
+        "gt_count": 1,
+        "tp": 0,
+        "fp": 1,
+        "fn": 1,
+        "preds": [
+          [
+            0.484,
+            3.548
+          ]
+        ],
+        "gts": [
+          [
+            0.0,
+            34.5
+          ]
+        ]
+      },
+      {
+        "idx": 25,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022210000_20261022210959_presence_220_246_littering_18.5to26.61.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 26,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022213000_20261022213959_presence_0_18_littering_0.0to18.87.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 27,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022225000_20261022225959_presence_142_166_littering_0.0to23.0.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      },
+      {
+        "idx": 28,
+        "split": "test",
+        "filename": "三重區_三重區中正南路199號旁_20261022225000_20261022225959_presence_180_227_littering_0.0to11.0.mp4",
+        "pred_count": 0,
+        "gt_count": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "preds": [],
+        "gts": []
+      }
+    ]
+  },
+  "full_28_roi_zone": {
+    "rule_id": "builtin.roi_zone",
+    "params": {
+      "roi_name": "zone_a",
+      "target_classes": "person",
+      "anchor": "center",
+      "min_conf": 0.25,
+      "dwell_seconds": 0.5
+    },
+    "clip_count": 28,
+    "gt_count": 7,
+    "pred_count": 6,
+    "tp": 5,
+    "fp": 1,
+    "fn": 2,
+    "precision": 0.8333,
+    "recall": 0.7143,
+    "f1": 0.7692,
+    "elapsed_ms": 286.12
+  },
+  "littering_coco_audit": {
+    "note": "Evaluates built-in LitteringRule using COCO classes (bottle,cup,backpack,handbag,suitcase) on cached yolo11m detections; plastic trash bags outside COCO categories cannot be detected without domain fine-tuning.",
+    "tune_alerts": 0,
+    "test_alerts": 0,
+    "full_28_alerts": 0,
+    "triggered_clips": []
+  }
+}

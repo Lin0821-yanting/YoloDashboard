@@ -1,0 +1,295 @@
+{
+  "dataset": "MiTAC New Taipei CCTV Intersection Corner (De-identified Local Evaluation)",
+  "license_and_privacy": "合作單位授權測試片段（僅作本機量化研究驗證，原始影音不納入 Git 版控，簡報截圖須遮蔽臉部與車牌）",
+  "source_clips_dir": "D:\\MiTAC\\神通新北攝影機影片20261022\\1\\littering\\sliced_clips\\littering",
+  "total_clips": 28,
+  "split_policy": "Chronological stratified holdout: clips #1..#18 (02:10..18:10) = tune (18 clips: 4 positive / 14 negative); clips #19..#28 (18:10..22:50) = test (10 clips: 3 positive / 7 negative).",
+  "rois": [
+    {
+      "id": "zone_a",
+      "name": "zone_a",
+      "type": "polygon",
+      "points": [[0.1662, 0.138], [0.1595, 0.6782], [0.5814, 0.6737], [0.5613, 0.1335]],
+      "color": "#a855f7"
+    },
+    {
+      "id": "zone_B",
+      "name": "zone_B",
+      "type": "line",
+      "points": [[0.1595, 0.1174], [0.6015, 0.6844]],
+      "color": "#f59e0b"
+    }
+  ],
+  "clips": [
+    {
+      "idx": 1,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022021000_20261022021959_presence_574_597_littering_0.0to22.0.mp4",
+      "fps": 31.0,
+      "total_frames": 682,
+      "duration_sec": 22.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 0.0, "end_sec": 21.8, "note": "Pedestrian standing/walking in zone_a beside utility box"}
+      ],
+      "littering_note": "Bag beside utility box already present at t=0.0s (no COCO waste class dropped mid-clip)"
+    },
+    {
+      "idx": 2,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022024000_20261022024959_presence_379_399_littering_0.0to19.0.mp4",
+      "fps": 31.0,
+      "total_frames": 589,
+      "duration_sec": 19.0,
+      "gts": []
+    },
+    {
+      "idx": 3,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022041000_20261022041959_presence_455_522_littering_26.0to36.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 4,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022041000_20261022041959_presence_455_522_littering_52.0to62.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 5,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022041000_20261022041959_presence_455_522_littering_6.0to16.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": [],
+      "littering_note": "Delivery scooter fast road pass-by only"
+    },
+    {
+      "idx": 6,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022041000_20261022041959_presence_527_593_littering_57.25to65.16.mp4",
+      "fps": 31.0,
+      "total_frames": 245,
+      "duration_sec": 7.9,
+      "gts": [],
+      "littering_note": "Delivery scooter fast road pass-by (~0.5s, no ROI dwell)"
+    },
+    {
+      "idx": 7,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022052000_20261022052959_presence_342_362_littering_0.0to10.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 8,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022052000_20261022052959_presence_398_418_littering_0.0to10.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 9,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022052000_20261022052959_presence_588_600_littering_0.0to11.0.mp4",
+      "fps": 31.0,
+      "total_frames": 341,
+      "duration_sec": 11.0,
+      "gts": []
+    },
+    {
+      "idx": 10,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022090000_20261022090959_presence_240_260_littering_0.0to15.0.mp4",
+      "fps": 31.0,
+      "total_frames": 465,
+      "duration_sec": 15.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 0.0, "end_sec": 13.5, "note": "Pedestrian walks/lingers in zone_a (van passes t~6s)"}
+      ]
+    },
+    {
+      "idx": 11,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022151000_20261022151959_presence_259_306_littering_25.5to35.5.mp4",
+      "fps": 31.0,
+      "total_frames": 309,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 12,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022151000_20261022151959_presence_524_573_littering_14.5to24.5.mp4",
+      "fps": 31.0,
+      "total_frames": 309,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 13,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022151000_20261022151959_presence_524_573_littering_39.5to48.9.mp4",
+      "fps": 31.0,
+      "total_frames": 291,
+      "duration_sec": 9.4,
+      "gts": []
+    },
+    {
+      "idx": 14,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022163000_20261022163959_presence_0_48_littering_0.0to48.39.mp4",
+      "fps": 31.0,
+      "total_frames": 1500,
+      "duration_sec": 48.4,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 0.0, "end_sec": 36.5, "note": "Pedestrian lingers/opens umbrella inside zone_a then walks out"}
+      ]
+    },
+    {
+      "idx": 15,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022173000_20261022173959_presence_500_534_littering_0.0to10.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 1.0, "end_sec": 6.8, "note": "Pedestrian enters top of zone_a and walks down past box"}
+      ]
+    },
+    {
+      "idx": 16,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022180000_20261022180959_presence_140_169_littering_5.5to15.5.mp4",
+      "fps": 31.0,
+      "total_frames": 309,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 17,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022180000_20261022180959_presence_573_595_littering_10.0to20.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": [],
+      "littering_note": "Pedestrian bottom-left outside zone_a curb boundary (y>0.7)"
+    },
+    {
+      "idx": 18,
+      "split": "tune",
+      "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_0.0to10.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 19,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_106.5to116.5.mp4",
+      "fps": 31.0,
+      "total_frames": 309,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 20,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_120.0to134.0.mp4",
+      "fps": 31.0,
+      "total_frames": 434,
+      "duration_sec": 14.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 4.0, "end_sec": 12.5, "note": "Pedestrian with white umbrella & tote walks through zone_a (hard occlusion FN case)"}
+      ]
+    },
+    {
+      "idx": 21,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_37.5to47.5.mp4",
+      "fps": 31.0,
+      "total_frames": 309,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 22,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022181000_20261022181959_presence_140_293_littering_47.0to57.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": []
+    },
+    {
+      "idx": 23,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022193000_20261022193959_presence_218_252_littering_1.0to11.0.mp4",
+      "fps": 31.0,
+      "total_frames": 310,
+      "duration_sec": 10.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 2.0, "end_sec": 9.9, "note": "Two pedestrians with backpack walk upward through zone_a"}
+      ]
+    },
+    {
+      "idx": 24,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022194000_20261022194959_presence_10_46_littering_0.0to36.0.mp4",
+      "fps": 31.0,
+      "total_frames": 1116,
+      "duration_sec": 36.0,
+      "gts": [
+        {"label": "builtin.roi_zone", "start_sec": 0.0, "end_sec": 34.5, "note": "Rider stopped on white scooter on sidewalk inside zone_a"}
+      ]
+    },
+    {
+      "idx": 25,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022210000_20261022210959_presence_220_246_littering_18.5to26.61.mp4",
+      "fps": 31.0,
+      "total_frames": 251,
+      "duration_sec": 8.1,
+      "gts": []
+    },
+    {
+      "idx": 26,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022213000_20261022213959_presence_0_18_littering_0.0to18.87.mp4",
+      "fps": 31.0,
+      "total_frames": 585,
+      "duration_sec": 18.9,
+      "gts": []
+    },
+    {
+      "idx": 27,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022225000_20261022225959_presence_142_166_littering_0.0to23.0.mp4",
+      "fps": 31.0,
+      "total_frames": 713,
+      "duration_sec": 23.0,
+      "gts": []
+    },
+    {
+      "idx": 28,
+      "split": "test",
+      "filename": "三重區_三重區中正南路199號旁_20261022225000_20261022225959_presence_180_227_littering_0.0to11.0.mp4",
+      "fps": 31.0,
+      "total_frames": 341,
+      "duration_sec": 11.0,
+      "gts": []
+    }
+  ]
+}
