@@ -1665,9 +1665,9 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                                   }
                                   className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
                                 >
-                                  <option value="both">雙向 (both)</option>
-                                  <option value="A_to_B">單向 (A → B)</option>
-                                  <option value="B_to_A">單向 (B → A)</option>
+                                  <option value="both">雙向同時計數：進入 (A → B) ＋ 離開 (B → A)</option>
+                                  <option value="A_to_B">僅計進入 (A → B)</option>
+                                  <option value="B_to_A">僅計離開 (B → A)</option>
                                 </select>
                               ) : ps.key === "anchor" ? (
                                 <select

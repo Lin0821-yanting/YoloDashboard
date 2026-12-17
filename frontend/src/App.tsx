@@ -55,6 +55,23 @@ export default function App() {
     setTab("live");
   };
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", tab);
+    if (tab === "live" && activeRunId) {
+      params.set("run", activeRunId);
+      params.delete("video");
+      params.delete("t");
+    } else if (tab === "results" && selectedBatchRunId) {
+      params.set("run", selectedBatchRunId);
+    }
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [tab, activeRunId, selectedBatchRunId]);
+
   const selectedProject = projects.find((p) => p.id === selectedProjectId) || null;
 
   const navItems: { id: TabId; label: string; icon: React.ReactNode }[] = [

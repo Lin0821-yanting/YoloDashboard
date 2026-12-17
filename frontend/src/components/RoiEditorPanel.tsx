@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Pentagon, Slash, Trash2 } from "lucide-react";
 import { CanvasOverlay } from "./CanvasOverlay";
 import { RoiItem } from "../types";
+import { getNextRoiName } from "../utils/roiNaming";
 
 interface RoiEditorPanelProps {
   previewBase64?: string;
@@ -25,19 +26,22 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
   fetchingPreview = false,
 }) => {
   const [drawMode, setDrawMode] = useState<"none" | "polygon" | "line">("none");
-  const [roiName, setRoiName] = useState(defaultRoiName);
+  const [roiName, setRoiName] = useState(() => getNextRoiName(rois, "polygon") || defaultRoiName);
 
   const handleFinishDraw = (points: [number, number][]) => {
-    const cleanName = roiName.trim() || (drawMode === "line" ? "line_1" : "zone_a");
+    const modeType = drawMode === "line" ? "line" : "polygon";
+    const cleanName = roiName.trim() || getNextRoiName(rois, modeType);
     const newRoi: RoiItem = {
       id: cleanName,
       name: cleanName,
-      type: drawMode === "line" ? "line" : "polygon",
+      type: modeType,
       points,
-      color: drawMode === "line" ? "#f59e0b" : "#a855f7",
+      color: modeType === "line" ? "#f59e0b" : "#a855f7",
     };
-    onChangeRois([...rois.filter((r) => r.name !== cleanName), newRoi]);
+    const nextRois = [...rois.filter((r) => r.name !== cleanName), newRoi];
+    onChangeRois(nextRois);
     setDrawMode("none");
+    setRoiName(getNextRoiName(nextRois, modeType));
   };
 
   return (
@@ -68,25 +72,41 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
           />
           <button
             type="button"
-            onClick={() => setDrawMode(drawMode === "polygon" ? "none" : "polygon")}
+            onClick={() => {
+              if (drawMode === "polygon") {
+                setDrawMode("none");
+              } else {
+                setRoiName(getNextRoiName(rois, "polygon"));
+                setDrawMode("polygon");
+              }
+            }}
             className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               drawMode === "polygon"
                 ? "bg-zinc-900 text-white"
                 : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
             }`}
           >
-            <Pentagon className="h-3 w-3" /> 畫區域
+            <Pentagon className="h-3 w-3" />
+            <span>畫區域</span>
           </button>
           <button
             type="button"
-            onClick={() => setDrawMode(drawMode === "line" ? "none" : "line")}
+            onClick={() => {
+              if (drawMode === "line") {
+                setDrawMode("none");
+              } else {
+                setRoiName(getNextRoiName(rois, "line"));
+                setDrawMode("line");
+              }
+            }}
             className={`flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               drawMode === "line"
                 ? "bg-zinc-900 text-white"
                 : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100"
             }`}
           >
-            <Slash className="h-3 w-3" /> 畫越線
+            <Slash className="h-3 w-3" />
+            <span>畫越線</span>
           </button>
         </div>
       </div>

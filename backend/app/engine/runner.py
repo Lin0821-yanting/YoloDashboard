@@ -16,6 +16,7 @@ from app.database import (
     create_video,
     get_project,
     replace_video_events,
+    update_project,
     update_run,
     update_video,
     utc_now_iso,
@@ -244,7 +245,23 @@ class RunSession:
             for cfg in self.project.get("rules", []):
                 if cfg.get("rule_id") == rule_id:
                     cfg.setdefault("params", {}).update(params)
+            rules_copy = copy.deepcopy(self.project.get("rules", []))
+            project_snapshot = _build_project_snapshot(self.project)
+            project_id = self.project["id"]
             snap = self._get_current_paused_snapshot()
+        # Persist live-tuned params so reload_rules & subsequent runs preserve edits
+        target_db = app_config.DB_PATH
+
+        def _persist_params() -> None:
+            try:
+                if not target_db.parent.exists():
+                    return
+                update_project(project_id, {"rules": rules_copy}, db_path=target_db)
+                update_run(self.run_id, config_snapshot=project_snapshot, db_path=target_db)
+            except Exception:
+                pass
+
+        threading.Thread(target=_persist_params, daemon=True).start()
         if snap is not None:
             self._replay_snapshot(snap)
 
@@ -257,12 +274,23 @@ class RunSession:
 
     def reload_rules(self) -> Dict[str, Any]:
         res = rule_registry.reload()
-        fresh_project = get_project(self.project["id"])
-        if fresh_project:
-            self.project = fresh_project
         with self._lock:
+            live_params = {
+                cfg.get("rule_id"): copy.deepcopy(cfg.get("params", {}))
+                for cfg in self.project.get("rules", [])
+                if cfg.get("rule_id")
+            }
+            fresh_project = get_project(self.project["id"])
+            if fresh_project:
+                for cfg in fresh_project.get("rules", []):
+                    rid = cfg.get("rule_id")
+                    if rid in live_params:
+                        cfg.setdefault("params", {}).update(live_params[rid])
+                self.project = fresh_project
             self.rule_instances = rule_registry.build_rule_instances(self.project.get("rules", []))
-            self.rule_states.clear()
+            active_ids = {rid for rid, _ in self.rule_instances}
+            for stale_id in [k for k in list(self.rule_states.keys()) if k not in active_ids]:
+                del self.rule_states[stale_id]
             snap = self._get_current_paused_snapshot()
         if snap is not None:
             self._replay_snapshot(snap)

@@ -128,7 +128,7 @@ class RoiZoneRule(BaseRule):
 class LineCrossingRule(BaseRule):
     rule_id = "builtin.line_crossing"
     name = "虛擬越線計數警報"
-    description = "統計追蹤目標跨越指定線段（A→B / B→A）的次數，越線瞬間觸發事件。"
+    description = "統計追蹤目標跨越指定線段（進入 A→B / 離開 B→A）的次數，支援單向或雙向同時計算進入與離開人數。"
     params = {
         "line_name": "line_1",
         "target_classes": "person",
@@ -151,18 +151,40 @@ class LineCrossingRule(BaseRule):
             direction = ctx.check_line_cross(d, line_name)
             if direction and (direction_filter == "both" or direction_filter == direction):
                 counts[direction] = counts.get(direction, 0) + 1
-                crossed_now.append(f"#{d.track_id}({direction})")
+                dir_label = "進入" if direction == "A_to_B" else "離開"
+                crossed_now.append(f"#{d.track_id}({dir_label})")
                 overlays.append(
-                    OverlayBox(bbox=d.bbox, color="#ef4444", label=f"CROSS {direction} #{d.track_id}")
+                    OverlayBox(
+                        bbox=d.bbox,
+                        color="#2563eb" if direction == "A_to_B" else "#f59e0b",
+                        label=f"{dir_label} {direction} #{d.track_id}",
+                    )
                 )
 
+        entering = counts.get("A_to_B", 0)
+        leaving = counts.get("B_to_A", 0)
+        total = entering + leaving
+        net_count = entering - leaving
         triggered = len(crossed_now) > 0
-        total = counts.get("A_to_B", 0) + counts.get("B_to_A", 0)
+        if direction_filter == "both":
+            summary = f"進入 {entering} · 離開 {leaving} · 場內淨人數 {net_count:+d}"
+        elif direction_filter == "A_to_B":
+            summary = f"進入(A→B) {entering}"
+        else:
+            summary = f"離開(B→A) {leaving}"
+
         return RuleResult(
             triggered=triggered,
             level="alert" if triggered else "ok",
-            message=f"越線觸發: {', '.join(crossed_now)}" if triggered else f"累計越線: {total}",
-            metrics={"a_to_b": counts.get("A_to_B", 0), "b_to_a": counts.get("B_to_A", 0), "total_cross": total},
+            message=f"越線觸發: {', '.join(crossed_now)} | {summary}" if triggered else summary,
+            metrics={
+                "entering": entering,
+                "leaving": leaving,
+                "net_count": net_count,
+                "a_to_b": entering,
+                "b_to_a": leaving,
+                "total_cross": total,
+            },
             overlays=overlays,
         )
 

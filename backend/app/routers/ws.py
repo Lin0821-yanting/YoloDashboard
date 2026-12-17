@@ -67,6 +67,10 @@ async def ws_live_run(websocket: WebSocket, run_id: str):
                 params = cmd.get("params") or {}
                 if rid:
                     session.update_rule_params(rid, params)
+            elif action == "update_rois":
+                rois = cmd.get("rois")
+                if isinstance(rois, list):
+                    session.update_rois(rois)
             elif action == "reload_rules":
                 res = session.reload_rules()
                 await websocket.send_json({"type": "rules_reloaded", "result": res})

@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.5.0"
+        assert health["version"] == "0.6.0"
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
@@ -841,6 +841,79 @@ def test_a2_a3_a4_a6_eval_sweep_littering_and_export(isolated_env, monkeypatch):
         assert len(mp4_res.content) > 100
 
         assert client.delete(f"/api/ground-truth/{gt_id}").status_code == 200
+
+
+def test_real_yolo_smoke_when_weights_present(isolated_env):
+    """WBS-A7: Smoke test real Ultralytics YOLO weights on an offline image if local .pt exists."""
+    from app.config import BACKEND_DIR
+    from app.engine.inference import YoloInferenceEngine
+
+    weight = BACKEND_DIR / "yolo11n.pt"
+    if not weight.exists():
+        pytest.skip("yolo11n.pt not present locally; skipping real YOLO smoke test in CI")
+
+    engine = YoloInferenceEngine()
+    frame = np.full((360, 640, 3), 220, dtype=np.uint8)
+    dets = engine.infer_frame(str(weight), frame, conf=0.25, tracker="none", imgsz=320, session_key="smoke")
+    assert isinstance(dets, list)
+    engine.release_session("smoke")
+
+
+def test_line_crossing_both_and_reload_preserves_live_params(isolated_env):
+    """Verify dual-direction entry/exit counting and that reload_rules preserves live-tuned params & state."""
+    from app.database import create_project, create_run, get_project
+    from app.engine.runner import RunSession
+
+    rois = [{"id": "line_1", "name": "line_1", "type": "line", "points": [[0.5, 0.0], [0.5, 1.0]]}]
+    line_rule = LineCrossingRule(params={"line_name": "line_1", "target_classes": "person", "direction": "both"})
+    state = {}
+
+    # Track 1 crosses A->B (entering), Track 2 crosses B->A (leaving)
+    d1_a = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(60, 80, 120, 160), track_id=1)
+    d1_b = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(200, 80, 260, 160), track_id=1)
+    d2_b = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(210, 80, 270, 160), track_id=2)
+    d2_a = Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(70, 80, 130, 160), track_id=2)
+
+    line_rule.on_frame(FrameContext(0, 0.0, 10.0, 320, 240, [d1_a, d2_b], rois, state))
+    res = line_rule.on_frame(FrameContext(1, 0.1, 10.0, 320, 240, [d1_b, d2_a], rois, state))
+    assert res.triggered is True
+    assert res.metrics["entering"] == 1
+    assert res.metrics["leaving"] == 1
+    assert res.metrics["net_count"] == 0
+    assert "進入 1 · 離開 1" in res.message
+
+    # Verify RunSession.update_rule_params persists and reload_rules preserves live dwell_seconds + rule_states
+    proj = create_project(
+        {
+            "name": "Live Reload Persist Test",
+            "model_path": "yolo11n.pt",
+            "source_type": "video",
+            "source_uri": str(isolated_env / "dummy.mp4"),
+            "rois": [],
+            "rules": [
+                {
+                    "rule_id": "builtin.roi_zone",
+                    "enabled": True,
+                    "params": {"roi_name": "zone_a", "target_classes": "person", "dwell_seconds": 1.0},
+                }
+            ],
+        }
+    )
+    run = create_run(proj["id"], mode="batch")
+    session = RunSession(run, proj)
+    session.rule_states["builtin.roi_zone"] = {"enter_ts": {"1": 1.5}}
+
+    session.update_rule_params("builtin.roi_zone", {"dwell_seconds": 4.5})
+    time.sleep(0.15)  # allow background DB sync thread to finish
+    session.reload_rules()
+
+    reloaded_rule = dict(session.rule_instances)["builtin.roi_zone"]
+    assert float(reloaded_rule.params["dwell_seconds"]) == 4.5
+    assert session.rule_states["builtin.roi_zone"] == {"enter_ts": {"1": 1.5}}
+    persisted = get_project(proj["id"])
+    assert persisted is not None
+    assert float(persisted["rules"][0]["params"]["dwell_seconds"]) == 4.5
+
 
 
 

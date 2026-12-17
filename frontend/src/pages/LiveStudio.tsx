@@ -17,6 +17,7 @@ import {
 import { api, createLiveSocket } from "../api/client";
 import { CanvasOverlay } from "../components/CanvasOverlay";
 import { LiveFramePayload, OverlayItem, Project, RoiItem } from "../types";
+import { getNextRoiName } from "../utils/roiNaming";
 
 interface LiveStudioProps {
   runId: string | null;
@@ -43,8 +44,11 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
   const [showRois, setShowRois] = useState(true);
   const [showRuleOverlays, setShowRuleOverlays] = useState(true);
   const [drawMode, setDrawMode] = useState<"none" | "polygon" | "line">("none");
-  const [roiNameInput, setRoiNameInput] = useState("zone_a");
+  const [roiNameInput, setRoiNameInput] = useState(() =>
+    getNextRoiName(project?.rois || [], "polygon")
+  );
   const [paramDrafts, setParamDrafts] = useState<Record<string, Record<string, string>>>({});
+  const [appliedParamKey, setAppliedParamKey] = useState<string>("");
 
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -69,6 +73,8 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
           setOptimisticPaused(null);
           setPendingTip("");
           setRunStatus(msg.status || "completed");
+        } else if (msg.type === "rules_reloaded") {
+          setPendingTip("已重載規則模組（保留目前微調參數與累計狀態）");
         } else if (msg.type === "error") {
           setWsError(msg.message || "執行錯誤");
           setPendingTip("");
@@ -129,17 +135,42 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
   const handleFinishDraw = async (points: [number, number][]) => {
     if (!project) return;
+    const modeType = drawMode === "line" ? "line" : "polygon";
+    const cleanName = roiNameInput.trim() || getNextRoiName(project.rois || [], modeType);
     const newRoi: RoiItem = {
-      id: roiNameInput.trim() || `roi_${(project.rois?.length || 0) + 1}`,
-      name: roiNameInput.trim() || `roi_${(project.rois?.length || 0) + 1}`,
-      type: drawMode === "line" ? "line" : "polygon",
+      id: cleanName,
+      name: cleanName,
+      type: modeType,
       points,
-      color: drawMode === "line" ? "#f59e0b" : "#a855f7",
+      color: modeType === "line" ? "#f59e0b" : "#a855f7",
     };
-    const nextRois = [...(project.rois || []).filter((r) => r.name !== newRoi.name), newRoi];
+    const nextRois = [...(project.rois || []).filter((r) => r.name !== cleanName), newRoi];
     setDrawMode("none");
+    setRoiNameInput(getNextRoiName(nextRois, modeType));
     await api.updateProject(project.id, { rois: nextRois });
+    await sendCmd({ action: "update_rois", rois: nextRois });
     await onRefreshProjects();
+  };
+
+  const commitParam = (ruleId: string, key: string, originalVal: unknown, raw: string) => {
+    let typed: unknown = raw;
+    if (typeof originalVal === "number") {
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed)) return;
+      typed = parsed;
+    } else if (typeof originalVal === "boolean") {
+      typed = raw === "true";
+    }
+    sendCmd({
+      action: "update_params",
+      rule_id: ruleId,
+      params: { [key]: typed },
+    });
+    const badgeKey = `${ruleId}:${key}`;
+    setAppliedParamKey(badgeKey);
+    window.setTimeout(() => {
+      setAppliedParamKey((prev) => (prev === badgeKey ? "" : prev));
+    }, 1800);
   };
 
   if (!runId) {
@@ -160,7 +191,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
       : "border-emerald-200 bg-emerald-50 text-emerald-700";
 
   return (
-    <div className="grid h-full grid-cols-12 gap-4 p-4">
+    <div key={runId} className="grid h-full grid-cols-12 gap-4 p-4">
       {/* Left: Video Canvas + Controls */}
       <div className="col-span-8 flex flex-col gap-3 overflow-hidden xl:col-span-9">
         {/* Top HUD Bar */}
@@ -190,7 +221,8 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
                   : "border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800"
               }`}
             >
-              <Eye className="h-3 w-3" /> 偵測框
+              <Eye className="h-3 w-3" />
+              <span>偵測框</span>
             </button>
             <button
               onClick={() => setShowRois((v) => !v)}
@@ -221,7 +253,14 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               className="w-20 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-800 focus:border-indigo-400 focus:bg-white focus:outline-none"
             />
             <button
-              onClick={() => setDrawMode(drawMode === "polygon" ? "none" : "polygon")}
+              onClick={() => {
+                if (drawMode === "polygon") {
+                  setDrawMode("none");
+                } else {
+                  setRoiNameInput(getNextRoiName(project?.rois || [], "polygon"));
+                  setDrawMode("polygon");
+                }
+              }}
               className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 drawMode === "polygon"
                   ? "bg-zinc-900 text-white"
@@ -229,10 +268,18 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               }`}
               title="點擊畫出多邊形頂點，雙擊完成"
             >
-              <Pentagon className="h-3 w-3" /> 畫區域
+              <Pentagon className="h-3 w-3" />
+              <span>畫區域</span>
             </button>
             <button
-              onClick={() => setDrawMode(drawMode === "line" ? "none" : "line")}
+              onClick={() => {
+                if (drawMode === "line") {
+                  setDrawMode("none");
+                } else {
+                  setRoiNameInput(getNextRoiName(project?.rois || [], "line"));
+                  setDrawMode("line");
+                }
+              }}
               className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 drawMode === "line"
                   ? "bg-zinc-900 text-white"
@@ -240,57 +287,66 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               }`}
               title="點擊兩點畫出越線線段"
             >
-              <Slash className="h-3 w-3" /> 畫越線
+              <Slash className="h-3 w-3" />
+              <span>畫越線</span>
             </button>
           </div>
         </div>
 
-        {drawMode !== "none" && (
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2 text-xs text-indigo-900">
-            {drawMode === "polygon"
-              ? `繪製 ROI 多邊形 [${roiNameInput}]：請在下方影像點擊頂點，雙擊左鍵完成繪製。`
-              : `繪製越線 [${roiNameInput}]：請在下方影像依序點擊起點與終點（2 點自動完成）。`}
-          </div>
-        )}
-
-        {wsError && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700">
-            {wsError}
-          </div>
-        )}
-
-        {isFinished && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/80 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-900 shadow-xs">
-            <div className="flex items-center gap-2 font-semibold">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+        <div key="live-notices" className="flex flex-col gap-2 empty:hidden">
+          {drawMode !== "none" && (
+            <div key="notice-draw" className="rounded-xl border border-indigo-200 bg-indigo-50/80 px-3.5 py-2 text-xs text-indigo-900">
               <span>
-                本次任務已{runStatus === "stopped" ? "手動停止" : runStatus === "failed" ? "異常結束" : "全數辨識完成"}，結果已自動保存。
+                {drawMode === "polygon"
+                  ? `繪製 ROI 多邊形 [${roiNameInput}]：請在下方影像點擊頂點，雙擊左鍵完成繪製。`
+                  : `繪製越線 [${roiNameInput}]：請在下方影像依序點擊起點與終點（2 點自動完成）。`}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              {onOpenReview && (
-                <button
-                  onClick={() => onOpenReview(runId, frameData?.video_id)}
-                  className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 font-semibold text-white transition hover:bg-zinc-800"
-                >
-                  <Film className="h-3.5 w-3.5" /> 前往結果檢閱台
-                </button>
-              )}
-              <button
-                onClick={() => onGoBatchWall(runId)}
-                className="flex items-center gap-1 rounded-full border border-emerald-300/80 bg-white px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100/60"
-              >
-                <LayoutGrid className="h-3.5 w-3.5" /> 總覽封面
-              </button>
-            </div>
-          </div>
-        )}
+          )}
 
-        {!isFinished && pendingTip && (
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/90 px-3.5 py-1.5 text-[11px] font-medium text-amber-800">
-            {pendingTip}
-          </div>
-        )}
+          {wsError && (
+            <div key="notice-ws" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-700">
+              <span>{wsError}</span>
+            </div>
+          )}
+
+          {isFinished && (
+            <div key="notice-finished" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200/80 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-900 shadow-xs">
+              <div className="flex items-center gap-2 font-semibold">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <span>
+                  本次任務已{runStatus === "stopped" ? "手動停止" : runStatus === "failed" ? "異常結束" : "全數辨識完成"}，結果已自動保存。
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {onOpenReview && (
+                  <button
+                    key="btn-open-review"
+                    onClick={() => onOpenReview(runId, frameData?.video_id)}
+                    className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 font-semibold text-white transition hover:bg-zinc-800"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    <span>前往結果檢閱台</span>
+                  </button>
+                )}
+                <button
+                  key="btn-open-wall"
+                  onClick={() => onGoBatchWall(runId)}
+                  className="flex items-center gap-1 rounded-full border border-emerald-300/80 bg-white px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100/60"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>總覽封面</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isFinished && pendingTip && (
+            <div key="notice-tip" className="rounded-xl border border-amber-200/80 bg-amber-50/90 px-3.5 py-1.5 text-[11px] font-medium text-amber-800">
+              <span>{pendingTip}</span>
+            </div>
+          )}
+        </div>
 
         {/* Obsidian Media Stage */}
         <div className="studio-stage flex flex-1 items-center justify-center">
@@ -324,43 +380,53 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
           <div className="flex items-center gap-2">
             {isPaused ? (
               <button
+                key="btn-resume"
                 disabled={isFinished}
                 onClick={() => sendCmd({ action: "resume" })}
                 className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <Play className="h-3.5 w-3.5" /> 繼續
+                <Play className="h-3.5 w-3.5" />
+                <span>繼續</span>
               </button>
             ) : (
               <button
+                key="btn-pause"
                 disabled={isFinished}
                 onClick={() => sendCmd({ action: "pause" })}
                 className="flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-1.5 font-semibold text-white shadow-sm transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <Pause className="h-3.5 w-3.5" /> 暫停
+                <Pause className="h-3.5 w-3.5" />
+                <span>暫停</span>
               </button>
             )}
             <button
+              key="btn-step-prev"
               disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: -1 })}
               className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
               title="上一幀（自動暫停並回退已緩存的影格）"
             >
-              <ChevronLeft className="h-3.5 w-3.5" /> 上一幀
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>上一幀</span>
             </button>
             <button
+              key="btn-step-next"
               disabled={isFinished}
               onClick={() => sendCmd({ action: "step", delta: 1 })}
               className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1.5 font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
               title="下一幀（推論並推進 1 幀）"
             >
-              下一幀 <ChevronRight className="h-3.5 w-3.5" />
+              <span>下一幀</span>
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
             <button
+              key="btn-stop"
               disabled={isFinished}
               onClick={() => sendCmd({ action: "stop" })}
               className="flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50/70 px-3 py-1.5 font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Square className="h-3.5 w-3.5" /> 停止
+              <Square className="h-3.5 w-3.5" />
+              <span>停止</span>
             </button>
           </div>
 
@@ -385,7 +451,8 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               onClick={() => onGoBatchWall(runId)}
               className="flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 font-semibold text-zinc-800 transition hover:bg-zinc-50"
             >
-              <LayoutGrid className="h-3.5 w-3.5 text-indigo-600" /> 結果檢閱台
+              <LayoutGrid className="h-3.5 w-3.5 text-indigo-600" />
+              <span>結果檢閱台</span>
             </button>
           </div>
         </div>
@@ -420,12 +487,17 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
         {/* Rule Results & Live Param Tuning */}
         <div className="studio-panel flex flex-1 flex-col gap-2.5 overflow-y-auto p-4">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
-            <h3 className="text-xs font-bold text-zinc-900">即時規則判斷</h3>
+            <div>
+              <h3 className="text-xs font-bold text-zinc-900">即時規則判斷</h3>
+              <p className="text-[10px] text-zinc-400">輸入參數按 Enter 或點空白處即即時生效</p>
+            </div>
             <button
               onClick={() => sendCmd({ action: "reload_rules" })}
+              title="重新載入自訂 .py 規則腳本（保留目前微調參數）"
               className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-50"
             >
-              <RefreshCw className="h-3 w-3 text-indigo-600" /> 重載規則
+              <RefreshCw className="h-3 w-3 text-indigo-600" />
+              <span>重載規則</span>
             </button>
           </div>
 
@@ -461,7 +533,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
                           : "bg-emerald-500"
                       }`}
                     />
-                    {rr.triggered ? "觸發" : rr.level.toUpperCase()}
+                    <span>{rr.triggered ? "觸發" : rr.level.toUpperCase()}</span>
                   </span>
                 </div>
                 <p className="mt-1 text-zinc-600">{rr.message}</p>
@@ -483,37 +555,41 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
                 {/* Quick Live Param Edit */}
                 {cfg && Object.keys(cfg.params || {}).length > 0 && (
                   <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-slate-200 pt-2">
-                    {Object.entries(cfg.params).map(([k, v]) => (
-                      <div key={k} className="flex items-center gap-1">
-                        <span className="truncate text-[10px] text-slate-500" title={k}>
-                          {k}:
-                        </span>
-                        <input
-                          value={drafts[k] ?? String(v)}
-                          onChange={(e) =>
-                            setParamDrafts((prev) => ({
-                              ...prev,
-                              [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
-                            }))
-                          }
-                          onBlur={(e) => {
-                            const raw = e.target.value;
-                            const typed =
-                              typeof v === "number"
-                                ? Number(raw)
-                                : typeof v === "boolean"
-                                ? raw === "true"
-                                : raw;
-                            sendCmd({
-                              action: "update_params",
-                              rule_id: rr.rule_id,
-                              params: { [k]: typed },
-                            });
-                          }}
-                          className="w-full rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-800"
-                        />
-                      </div>
-                    ))}
+                    {Object.entries(cfg.params).map(([k, v]) => {
+                      const badgeKey = `${rr.rule_id}:${k}`;
+                      const isApplied = appliedParamKey === badgeKey;
+                      return (
+                        <div key={k} className="flex items-center gap-1">
+                          <span className="truncate text-[10px] text-slate-500" title={k}>
+                            {k}:
+                          </span>
+                          <input
+                            value={drafts[k] ?? String(v)}
+                            onChange={(e) =>
+                              setParamDrafts((prev) => ({
+                                ...prev,
+                                [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
+                              }))
+                            }
+                            onBlur={(e) => commitParam(rr.rule_id, k, v, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                commitParam(rr.rule_id, k, v, (e.target as HTMLInputElement).value);
+                                (e.target as HTMLInputElement).blur();
+                              }
+                            }}
+                            className={`w-full rounded border bg-white px-1.5 py-0.5 text-[11px] text-slate-800 transition ${
+                              isApplied ? "border-emerald-400 ring-1 ring-emerald-200" : "border-slate-200"
+                            }`}
+                          />
+                          {isApplied && (
+                            <span key="applied" className="shrink-0 text-[10px] font-semibold text-emerald-600">
+                              ✓
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
