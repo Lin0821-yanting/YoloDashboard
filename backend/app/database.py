@@ -54,6 +54,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 tracker TEXT NOT NULL DEFAULT 'bytetrack.yaml',
                 imgsz INTEGER NOT NULL DEFAULT 640,
                 frame_stride INTEGER NOT NULL DEFAULT 1,
+                preprocess_ops_json TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL
             );
 
@@ -121,6 +122,8 @@ def init_db(db_path: Optional[Path] = None) -> None:
             conn.execute("ALTER TABLE projects ADD COLUMN imgsz INTEGER NOT NULL DEFAULT 640")
         if "frame_stride" not in cols:
             conn.execute("ALTER TABLE projects ADD COLUMN frame_stride INTEGER NOT NULL DEFAULT 1")
+        if "preprocess_ops_json" not in cols:
+            conn.execute("ALTER TABLE projects ADD COLUMN preprocess_ops_json TEXT NOT NULL DEFAULT '[]'")
         run_cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
         if "config_snapshot_json" not in run_cols:
             conn.execute("ALTER TABLE runs ADD COLUMN config_snapshot_json TEXT NOT NULL DEFAULT '{}'")
@@ -140,6 +143,7 @@ def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
         "tracker": row["tracker"],
         "imgsz": int(row["imgsz"]) if "imgsz" in keys and row["imgsz"] is not None else 640,
         "frame_stride": int(row["frame_stride"]) if "frame_stride" in keys and row["frame_stride"] is not None else 1,
+        "preprocess_ops": json.loads(row["preprocess_ops_json"] or "[]") if "preprocess_ops_json" in keys and row["preprocess_ops_json"] else [],
         "created_at": row["created_at"],
     }
 
@@ -226,8 +230,8 @@ def create_project(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict
     with db_session(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO projects (id, name, model_path, source_type, source_uri, rois_json, rules_json, conf_threshold, tracker, imgsz, frame_stride, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO projects (id, name, model_path, source_type, source_uri, rois_json, rules_json, conf_threshold, tracker, imgsz, frame_stride, preprocess_ops_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project_id,
@@ -241,6 +245,7 @@ def create_project(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict
                 data.get("tracker", "bytetrack.yaml"),
                 int(data.get("imgsz", 640)),
                 max(1, int(data.get("frame_stride", 1))),
+                json.dumps(data.get("preprocess_ops", []), ensure_ascii=False),
                 created_at,
             ),
         )
@@ -262,12 +267,16 @@ def update_project(project_id: str, patch: Dict[str, Any], db_path: Optional[Pat
         "tracker": patch.get("tracker", existing["tracker"]),
         "imgsz": int(patch.get("imgsz", existing.get("imgsz", 640))),
         "frame_stride": max(1, int(patch.get("frame_stride", existing.get("frame_stride", 1)))),
+        "preprocess_ops_json": json.dumps(
+            patch["preprocess_ops"] if "preprocess_ops" in patch else existing.get("preprocess_ops", []),
+            ensure_ascii=False,
+        ),
     }
     with db_session(db_path) as conn:
         conn.execute(
             """
             UPDATE projects
-            SET name = ?, model_path = ?, source_type = ?, source_uri = ?, rois_json = ?, rules_json = ?, conf_threshold = ?, tracker = ?, imgsz = ?, frame_stride = ?
+            SET name = ?, model_path = ?, source_type = ?, source_uri = ?, rois_json = ?, rules_json = ?, conf_threshold = ?, tracker = ?, imgsz = ?, frame_stride = ?, preprocess_ops_json = ?
             WHERE id = ?
             """,
             (
@@ -281,6 +290,7 @@ def update_project(project_id: str, patch: Dict[str, Any], db_path: Optional[Pat
                 fields["tracker"],
                 fields["imgsz"],
                 fields["frame_stride"],
+                fields["preprocess_ops_json"],
                 project_id,
             ),
         )

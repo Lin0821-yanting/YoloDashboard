@@ -22,6 +22,7 @@ from app.database import (
     utc_now_iso,
 )
 from app.engine.cache import EventAccumulator, evaluate_rules_on_frame, write_cache_line
+from app.engine.image_ops import apply_image_pipeline
 from app.engine.inference import inference_engine
 from app.rules.base import Detection
 from app.rules.loader import rule_registry
@@ -119,6 +120,7 @@ def _build_project_snapshot(project: Dict[str, Any]) -> Dict[str, Any]:
         "tracker": project.get("tracker", "bytetrack.yaml"),
         "imgsz": int(project.get("imgsz", 640) or 640),
         "frame_stride": max(1, int(project.get("frame_stride", 1) or 1)),
+        "preprocess_ops": copy.deepcopy(project.get("preprocess_ops", [])),
     }
 
 
@@ -542,10 +544,17 @@ class RunSession:
                     # Live streams use wall-clock elapsed seconds so timers don't drift on slow FPS
                     timestamp = (time.perf_counter() - stream_t0) if is_stream else (frame_idx / fps)
                     should_infer = step_taken or (frame_idx % frame_stride == 0)
+                    preprocess_ops = list(self.project.get("preprocess_ops") or [])
+                    has_preprocess = any(op.get("enabled", True) for op in preprocess_ops)
+                    if has_preprocess and (should_infer or frame_idx == 0):
+                        proc_frame = apply_image_pipeline(frame, preprocess_ops)
+                    else:
+                        proc_frame = frame
+
                     if should_infer:
                         detections = inference_engine.infer_frame(
                             model_path=self.project["model_path"],
-                            frame=frame,
+                            frame=proc_frame,
                             conf=float(self.project.get("conf_threshold", 0.25)),
                             tracker=self.project.get("tracker", "bytetrack.yaml"),
                             imgsz=imgsz,
@@ -574,9 +583,14 @@ class RunSession:
                     )
                     acc.update(frame_idx, timestamp, rr_list)
 
+                    should_broadcast = should_infer or any_triggered or frame_idx == 0
+                    if has_preprocess and should_broadcast and not should_infer and frame_idx != 0:
+                        proc_frame = apply_image_pipeline(frame, preprocess_ops)
+                    display_frame = proc_frame
+
                     # Save thumbnail on first frame or first alert frame
                     if frame_idx == 0 or (any_triggered and not saved_alert_thumb):
-                        cv2.imwrite(str(thumb_path), frame)
+                        cv2.imwrite(str(thumb_path), display_frame)
                         if any_triggered:
                             saved_alert_thumb = True
                             if ring_buffer is not None and ring_clip_path is None:
@@ -598,11 +612,10 @@ class RunSession:
                                     }
                                 )
 
-                    should_broadcast = should_infer or any_triggered or frame_idx == 0
                     det_dicts = [d.to_dict() for d in detections]
 
                     if should_broadcast:
-                        encode_ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                        encode_ok, buf = cv2.imencode(".jpg", display_frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                         b64_str = base64.b64encode(buf.tobytes()).decode("ascii") if encode_ok else ""
                     else:
                         b64_str = ""

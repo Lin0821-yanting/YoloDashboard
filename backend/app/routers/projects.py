@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 import app.config as app_config
 from app.config import BASE_DIR, VIDEO_EXTENSIONS
 from app.database import create_project, delete_project, get_project, list_projects, update_project
-from app.engine.image_ops import discover_local_pt_models
+from app.engine.image_ops import apply_image_pipeline, discover_local_pt_models
 from app.engine.inference import inference_engine
 from app.engine.runner import run_manager
 from app.rules.loader import rule_registry
@@ -40,6 +40,7 @@ class ProjectCreate(BaseModel):
     tracker: str = "bytetrack.yaml"
     imgsz: int = Field(default=640, ge=160, le=1280)
     frame_stride: int = Field(default=1, ge=1, le=30)
+    preprocess_ops: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ProjectUpdate(BaseModel):
@@ -53,6 +54,7 @@ class ProjectUpdate(BaseModel):
     tracker: Optional[str] = None
     imgsz: Optional[int] = Field(default=None, ge=160, le=1280)
     frame_stride: Optional[int] = Field(default=None, ge=1, le=30)
+    preprocess_ops: Optional[List[Dict[str, Any]]] = None
 
 
 class InspectModelRequest(BaseModel):
@@ -66,6 +68,7 @@ class PreflightRequest(BaseModel):
     source_uri: str
     rois: List[Dict[str, Any]] = Field(default_factory=list)
     rules: List[Dict[str, Any]] = Field(default_factory=list)
+    preprocess_ops: List[Dict[str, Any]] = Field(default_factory=list)
     load_model: bool = True
 
 
@@ -125,6 +128,7 @@ def api_duplicate_project(project_id: str):
         "tracker": existing.get("tracker", "bytetrack.yaml"),
         "imgsz": existing.get("imgsz", 640),
         "frame_stride": existing.get("frame_stride", 1),
+        "preprocess_ops": existing.get("preprocess_ops", []),
     }
     created = create_project(copy_data)
     return {"project": created}
@@ -278,7 +282,10 @@ async def api_upload_project_source(files: List[UploadFile] = File(...)):
     }
 
 
-def _probe_capture_preview(source: Any) -> Dict[str, Any]:
+def _probe_capture_preview(
+    source: Any,
+    preprocess_ops: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     cap = cv2.VideoCapture(source)
     if not cap.isOpened():
         return {"opened": False}
@@ -291,10 +298,19 @@ def _probe_capture_preview(source: Any) -> Dict[str, Any]:
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         ok, frame = cap.read()
         preview_b64 = ""
+        raw_preview_b64 = ""
         if ok and frame is not None:
             if width == 0 or height == 0:
                 height, width = frame.shape[:2]
-            enc_ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            has_ops = bool(preprocess_ops and any(op.get("enabled", True) for op in preprocess_ops))
+            if has_ops:
+                raw_ok, raw_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if raw_ok:
+                    raw_preview_b64 = base64.b64encode(raw_buf.tobytes()).decode("ascii")
+                display_frame = apply_image_pipeline(frame, preprocess_ops or [])
+            else:
+                display_frame = frame
+            enc_ok, buf = cv2.imencode(".jpg", display_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if enc_ok:
                 preview_b64 = base64.b64encode(buf.tobytes()).decode("ascii")
         duration_sec = round(total_frames / fps, 1) if total_frames > 0 and fps > 0 else None
@@ -306,6 +322,7 @@ def _probe_capture_preview(source: Any) -> Dict[str, Any]:
             "total_frames": total_frames,
             "duration_sec": duration_sec,
             "preview_jpeg_b64": preview_b64,
+            "raw_preview_jpeg_b64": raw_preview_b64 or preview_b64,
         }
     finally:
         cap.release()
@@ -424,7 +441,7 @@ async def api_preflight_check(payload: PreflightRequest):
                         }
                     )
                 else:
-                    probe = _probe_capture_preview(str(files[0]))
+                    probe = _probe_capture_preview(str(files[0]), preprocess_ops=payload.preprocess_ops)
                     source_meta = {
                         "video_count": len(files),
                         "sample_files": [f.name for f in files[:10]],
@@ -451,7 +468,7 @@ async def api_preflight_check(payload: PreflightRequest):
                         )
         else:
             cap_src: Any = int(src) if src.isdigit() else src
-            probe = _probe_capture_preview(cap_src)
+            probe = _probe_capture_preview(cap_src, preprocess_ops=payload.preprocess_ops)
             source_meta = {"video_count": 1, "sample_files": [src], **probe}
             if probe.get("opened"):
                 checks.append(

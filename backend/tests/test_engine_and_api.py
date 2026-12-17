@@ -915,6 +915,91 @@ def test_line_crossing_both_and_reload_preserves_live_params(isolated_env):
     assert float(persisted["rules"][0]["params"]["dwell_seconds"]) == 4.5
 
 
+def test_dynamic_sweep_grid_and_project_preprocess_ops(isolated_env, monkeypatch):
+    """Verify dynamic PR sweep grid scales to high dwell/conf and projects run preprocess_ops on video frames."""
+    from app.engine.evaluation import _default_sweep_grid
+
+    grid = _default_sweep_grid(
+        "builtin.roi_zone",
+        {"dwell_seconds": 20.0},
+        base_conf_threshold=0.6,
+    )
+    assert min(grid["min_conf"]) >= 0.6
+    assert max(grid["min_conf"]) >= 0.85
+    assert max(grid["dwell_seconds"]) >= 20.0
+    assert min(grid["dwell_seconds"]) <= 5.0
+
+    vid_dir = isolated_env / "videos"
+    vid_dir.mkdir(parents=True, exist_ok=True)
+    clip = vid_dir / "bright_test.mp4"
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(clip), fourcc, 10.0, (160, 120))
+    for _ in range(6):
+        # Asymmetric BGR frame so grayscale / brightness_contrast measurably changes pixels
+        frame = np.full((120, 160, 3), (20, 40, 180), dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
+
+    captured_means = []
+
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key="default"):
+        captured_means.append(frame.mean(axis=(0, 1)).tolist())
+        return [Detection(cls_id=0, cls_name="person", conf=0.85, bbox=(30, 20, 90, 100), track_id=1)]
+
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
+
+    ops = [{"uid": "op1", "op": "grayscale", "label": "灰階", "enabled": True, "params": {}}]
+    with TestClient(app) as client:
+        proj_res = client.post(
+            "/api/projects",
+            json={
+                "name": "Preprocess Video Project",
+                "model_path": "yolo11n.pt",
+                "source_type": "video",
+                "source_uri": str(clip),
+                "rois": [],
+                "rules": [],
+                "preprocess_ops": ops,
+                "conf_threshold": 0.6,
+            },
+        )
+        assert proj_res.status_code == 200
+        proj = proj_res.json()["project"]
+        assert len(proj["preprocess_ops"]) == 1
+
+        dup_res = client.post(f"/api/projects/{proj['id']}/duplicate")
+        assert dup_res.status_code == 200
+        assert len(dup_res.json()["project"]["preprocess_ops"]) == 1
+
+        pre = client.post(
+            "/api/projects/utils/preflight",
+            json={
+                "model_path": "yolo11n.pt",
+                "source_type": "video",
+                "source_uri": str(clip),
+                "rois": [],
+                "rules": [],
+                "preprocess_ops": ops,
+                "load_model": False,
+            },
+        ).json()
+        assert pre["source_meta"]["preview_jpeg_b64"]
+        assert pre["source_meta"]["raw_preview_jpeg_b64"]
+        assert pre["source_meta"]["preview_jpeg_b64"] != pre["source_meta"]["raw_preview_jpeg_b64"]
+
+        run_id = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            if client.get(f"/api/runs/{run_id}").json()["run"]["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+
+        assert len(captured_means) == 6
+        # Grayscale makes all 3 channels identical (~equal values across B, G, R)
+        b_ch, g_ch, r_ch = captured_means[0]
+        assert abs(b_ch - r_ch) < 2.0 and abs(g_ch - r_ch) < 2.0
+
+
+
 
 
 

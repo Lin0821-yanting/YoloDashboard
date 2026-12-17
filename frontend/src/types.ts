@@ -32,6 +32,7 @@ export interface Project {
   tracker: string;
   imgsz?: number;
   frame_stride?: number;
+  preprocess_ops?: ImageOpInstance[];
   created_at: string;
 }
 
@@ -148,6 +149,7 @@ export interface RunRecord {
     tracker?: string;
     imgsz?: number;
     frame_stride?: number;
+    preprocess_ops?: ImageOpInstance[];
   };
 }
 
@@ -411,6 +413,9 @@ export interface SweepResult {
   run_id: string;
   rule_id: string;
   param_keys: string[];
+  default_grid?: Record<string, (string | number | boolean)[]>;
+  conf_threshold?: number;
+  available_rules?: { rule_id: string; params: Record<string, string | number | boolean> }[];
   combo_count: number;
   total_frames: number;
   gt_count: number;
@@ -476,5 +481,6 @@ export interface PreflightResponse {
     total_frames?: number;
     duration_sec?: number | null;
     preview_jpeg_b64?: string;
+    raw_preview_jpeg_b64?: string;
   };
 }

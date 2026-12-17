@@ -32,11 +32,13 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { PathPickerModal } from "../components/PathPickerModal";
+import { PreprocessOpsPanel } from "../components/PreprocessOpsPanel";
 import { RoiEditorPanel } from "../components/RoiEditorPanel";
 import { RuleEditorModal } from "../components/RuleEditorModal";
 import { PROJECT_TEMPLATES, ProjectTemplate } from "../data/projectTemplates";
 import {
   DeviceInfo,
+  ImageOpInstance,
   ModelInspectInfo,
   PreflightResponse,
   Project,
@@ -115,6 +117,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     PROJECT_TEMPLATES[0].rules
   );
   const [rois, setRois] = useState<RoiItem[]>(PROJECT_TEMPLATES[0].defaultRois);
+  const [preprocessOps, setPreprocessOps] = useState<ImageOpInstance[]>([]);
 
   const [modelInfo, setModelInfo] = useState<ModelInspectInfo | null>(null);
   const [inspectingModel, setInspectingModel] = useState(false);
@@ -175,6 +178,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       });
       setRuleConfigs(selectedProject.rules || []);
       setRois(selectedProject.rois || []);
+      setPreprocessOps(selectedProject.preprocess_ops || []);
       setPreflight(null);
       setModelInfo(null);
       setNoticeMsg("");
@@ -234,6 +238,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     }));
     setRois(tpl.defaultRois.map((r) => ({ ...r, points: r.points.map((p) => [...p] as [number, number]) })));
     setRuleConfigs(tpl.rules.map((r) => ({ ...r, params: { ...r.params } })));
+    setPreprocessOps([]);
     setPreflight(null);
     setNoticeMsg(`已套用「${tpl.title}」範本設定`);
   };
@@ -273,6 +278,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
         source_uri: form.source_uri,
         rois,
         rules: ruleConfigs,
+        preprocess_ops: preprocessOps,
         load_model: loadModel,
       });
       setPreflight(res);
@@ -339,13 +345,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     setNoticeMsg("");
     try {
       if (isCreating || !selectedProject) {
-        const res = await api.createProject({ ...form, rois, rules: ruleConfigs });
+        const res = await api.createProject({
+          ...form,
+          rois,
+          rules: ruleConfigs,
+          preprocess_ops: preprocessOps,
+        });
         setIsCreating(false);
         await onRefreshProjects();
         onSelectProject(res.project.id);
         setNoticeMsg("已建立新專案");
       } else {
-        await api.updateProject(selectedProject.id, { ...form, rois, rules: ruleConfigs });
+        await api.updateProject(selectedProject.id, {
+          ...form,
+          rois,
+          rules: ruleConfigs,
+          preprocess_ops: preprocessOps,
+        });
         await onRefreshProjects();
         setNoticeMsg("已儲存專案設定");
       }
@@ -362,13 +378,23 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
     try {
       let pid = selectedProject?.id;
       if (isCreating || !pid) {
-        const res = await api.createProject({ ...form, rois, rules: ruleConfigs });
+        const res = await api.createProject({
+          ...form,
+          rois,
+          rules: ruleConfigs,
+          preprocess_ops: preprocessOps,
+        });
         pid = res.project.id;
         setIsCreating(false);
         await onRefreshProjects();
         onSelectProject(pid);
       } else {
-        await api.updateProject(pid, { ...form, rois, rules: ruleConfigs });
+        await api.updateProject(pid, {
+          ...form,
+          rois,
+          rules: ruleConfigs,
+          preprocess_ops: preprocessOps,
+        });
         await onRefreshProjects();
       }
       await onStartRun(pid);
@@ -1003,6 +1029,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   });
                   setRuleConfigs([]);
                   setRois([]);
+                  setPreprocessOps([]);
                   setPreflight(null);
                   setModelInfo(null);
                 }}
@@ -1462,6 +1489,17 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Video Frame Preprocessing Pipeline */}
+              <PreprocessOpsPanel
+                ops={preprocessOps}
+                onChangeOps={setPreprocessOps}
+                rawPreviewB64={preflight?.source_meta.raw_preview_jpeg_b64}
+                processedPreviewB64={preflight?.source_meta.preview_jpeg_b64}
+                onPreview={() => handlePreflight(false)}
+                previewLoading={runningPreflight}
+                hasSource={Boolean(form.source_uri.trim())}
+              />
 
               {/* Inline Visual ROI & Line Drawing Panel */}
               <RoiEditorPanel

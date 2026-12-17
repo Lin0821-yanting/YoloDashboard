@@ -117,6 +117,7 @@ export const api = {
     source_uri: string;
     rois: unknown[];
     rules: unknown[];
+    preprocess_ops?: unknown[];
     load_model?: boolean;
   }) =>
     apiFetch<PreflightResponse>("/api/projects/utils/preflight", {
@@ -207,7 +208,15 @@ export const api = {
 
   evaluateRun: (runId: string) =>
     apiFetch<RunEvaluationResult>(`/api/runs/${runId}/evaluate`, { method: "POST" }),
-  sweepRun: (runId: string, payload?: { rule_id?: string; param_grid?: Record<string, unknown[]> }) =>
+  sweepRun: (
+    runId: string,
+    payload?: {
+      rule_id?: string;
+      param_grid?: Record<string, unknown[]>;
+      iou_threshold?: number;
+      tolerance_sec?: number;
+    }
+  ) =>
     apiFetch<SweepResult>(`/api/runs/${runId}/sweep`, {
       method: "POST",
       body: JSON.stringify(payload || {}),

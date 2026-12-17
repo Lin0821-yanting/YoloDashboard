@@ -17,6 +17,8 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
   const [activeTab, setActiveTab] = useState<"sweep" | "benchmark">("sweep");
   const [loadingSweep, setLoadingSweep] = useState(false);
   const [sweepData, setSweepData] = useState<SweepResult | null>(null);
+  const [selectedRuleId, setSelectedRuleId] = useState<string>("");
+  const [customGridInputs, setCustomGridInputs] = useState<Record<string, string>>({});
   const [selectedIdx, setSelectedIdx] = useState<number>(-1);
   const [applying, setApplying] = useState(false);
 
@@ -24,12 +26,41 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
   const [benchData, setBenchData] = useState<StrideBenchmarkResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const handleRunSweep = async () => {
+  const parseCustomGrid = (): Record<string, unknown[]> | undefined => {
+    const entries = Object.entries(customGridInputs).filter(([, raw]) => raw.trim().length > 0);
+    if (entries.length === 0) return undefined;
+    const out: Record<string, unknown[]> = {};
+    for (const [k, raw] of entries) {
+      const nums = raw
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n));
+      if (nums.length > 0) {
+        out[k] = Array.from(new Set(nums));
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  const handleRunSweep = async (overrideRuleId?: string, ignoreCustom = false) => {
     setLoadingSweep(true);
     setErrorMsg("");
     try {
-      const res = await api.sweepRun(runId);
+      const targetRule = overrideRuleId !== undefined ? overrideRuleId : selectedRuleId;
+      const customGrid = ignoreCustom ? undefined : parseCustomGrid();
+      const res = await api.sweepRun(runId, {
+        rule_id: targetRule || undefined,
+        param_grid: customGrid,
+      });
       setSweepData(res);
+      setSelectedRuleId(res.rule_id);
+      if (res.default_grid) {
+        const nextInputs: Record<string, string> = {};
+        for (const [k, vals] of Object.entries(res.default_grid)) {
+          nextInputs[k] = vals.join(", ");
+        }
+        setCustomGridInputs(nextInputs);
+      }
       const bestIdx = res.results.findIndex(
         (pt) => JSON.stringify(pt.params) === JSON.stringify(res.best.params)
       );
@@ -114,25 +145,104 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
 
           {activeTab === "sweep" ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
-                <div>
-                  <div className="font-bold text-zinc-900">快取多組參數掃描（免重跑 YOLO）</div>
-                  <p className="mt-0.5 text-[11px] text-zinc-500">
-                    讀取快取 JSONL 自動交叉測試多種參數組合，配合已標註的 Ground Truth 計算 Precision / Recall / F1 與加速倍率。
-                  </p>
+              <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-zinc-900">快取多組參數掃描（免重跑 YOLO）</div>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      依據目前專案參數自動產生動態掃描網格（支援自訂數值與切換規則），計算 Precision / Recall / F1 與加速倍率。
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {sweepData && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomGridInputs({});
+                          handleRunSweep(selectedRuleId, true);
+                        }}
+                        disabled={loadingSweep}
+                        className="rounded-full border border-zinc-200 bg-white px-3 py-2 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50"
+                      >
+                        重設動態預設網格
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleRunSweep()}
+                      disabled={loadingSweep}
+                      className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{loadingSweep ? "掃描計算中..." : "立即掃描多組參數"}</span>
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={handleRunSweep}
-                  disabled={loadingSweep}
-                  className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{loadingSweep ? "掃描計算中..." : "立即掃描多組參數"}</span>
-                </button>
+
+                {sweepData && (
+                  <div className="grid grid-cols-1 gap-2 border-t border-zinc-200/70 pt-2.5 md:grid-cols-3">
+                    {sweepData.available_rules && sweepData.available_rules.length > 0 && (
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                          掃描目標規則
+                        </label>
+                        <select
+                          value={selectedRuleId}
+                          onChange={(e) => {
+                            const nextRid = e.target.value;
+                            setSelectedRuleId(nextRid);
+                            setCustomGridInputs({});
+                            handleRunSweep(nextRid, true);
+                          }}
+                          className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] text-zinc-800"
+                        >
+                          {sweepData.available_rules.map((r) => (
+                            <option key={r.rule_id} value={r.rule_id}>
+                              {r.rule_id}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {Object.entries(customGridInputs).map(([paramKey, rawVal]) => (
+                      <div key={paramKey}>
+                        <label className="mb-1 block text-[10px] font-semibold text-zinc-500">
+                          {paramKey}（逗號分隔）
+                        </label>
+                        <input
+                          value={rawVal}
+                          onChange={(e) =>
+                            setCustomGridInputs((prev) => ({ ...prev, [paramKey]: e.target.value }))
+                          }
+                          placeholder="例如 2, 5, 10, 15, 20"
+                          className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-zinc-800 focus:border-indigo-400 focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {sweepData && (
                 <>
+                  {typeof sweepData.conf_threshold === "number" && sweepData.conf_threshold >= 0.45 && (
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-[11px] text-amber-900">
+                      <span>
+                        提示：本批次推論的 YOLO 門檻為{" "}
+                        <strong className="font-mono">conf_threshold = {sweepData.conf_threshold}</strong>
+                        ，快取中已不包含低於此分數的框；因此系統已自動從{" "}
+                        <strong className="font-mono">{sweepData.conf_threshold}</strong> 往上掃描至{" "}
+                        <strong className="font-mono">0.92</strong>。
+                      </span>
+                    </div>
+                  )}
+
+                  {new Set(sweepData.results.map((r) => `${r.recall.toFixed(3)}:${r.precision.toFixed(3)}`)).size <= 1 && (
+                    <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2 text-[11px] text-indigo-900">
+                      <span>
+                        目前網格內各組參數產出的 (Precision, Recall) 完全重疊，可於上方輸入框加大或縮小數值範圍後再點擊「立即掃描多組參數」。
+                      </span>
+                    </div>
+                  )}
                   {/* Speedup + Metrics Hero Cards */}
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3">
@@ -214,31 +324,100 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
                         >
                           Precision (精確率)
                         </text>
-                        {/* Points */}
-                        {sweepData.results.map((pt, i) => {
-                          const cx = PAD + pt.recall * (W - 2 * PAD);
-                          const cy = H - PAD - pt.precision * (H - 2 * PAD);
-                          const isBest = JSON.stringify(pt.params) === JSON.stringify(sweepData.best.params);
-                          const isSel = i === selectedIdx;
-                          return (
-                            <circle
-                              key={i}
-                              cx={cx}
-                              cy={cy}
-                              r={isBest ? 6.5 : isSel ? 5.5 : 4}
-                              fill={isBest ? "#10b981" : isSel ? "#4f46e5" : "#6366f1"}
-                              fillOpacity={isBest || isSel ? 0.95 : 0.55}
-                              stroke="#ffffff"
-                              strokeWidth={1.5}
-                              className="cursor-pointer transition-all hover:r-6"
-                              onClick={() => setSelectedIdx(i)}
-                            >
-                              <title>
-                                {`${Object.entries(pt.params).map(([k, v]) => `${k}=${v}`).join(", ")} -> P:${(pt.precision * 100).toFixed(0)}% R:${(pt.recall * 100).toFixed(0)}% F1:${(pt.f1 * 100).toFixed(0)}%`}
-                              </title>
-                            </circle>
+                        {/* Sorted PR Curve Line + Points */}
+                        {(() => {
+                          const uniqueMap = new Map<string, { recall: number; precision: number; indices: number[] }>();
+                          sweepData.results.forEach((pt, idx) => {
+                            const key = `${pt.recall.toFixed(4)}:${pt.precision.toFixed(4)}`;
+                            const entry = uniqueMap.get(key) || {
+                              recall: pt.recall,
+                              precision: pt.precision,
+                              indices: [],
+                            };
+                            entry.indices.push(idx);
+                            uniqueMap.set(key, entry);
+                          });
+                          const clusters = Array.from(uniqueMap.values()).sort(
+                            (a, b) => a.recall - b.recall || b.precision - a.precision
                           );
-                        })}
+                          const polyPts = clusters
+                            .map(
+                              (c) =>
+                                `${(PAD + c.recall * (W - 2 * PAD)).toFixed(1)},${(
+                                  H -
+                                  PAD -
+                                  c.precision * (H - 2 * PAD)
+                                ).toFixed(1)}`
+                            )
+                            .join(" ");
+
+                          return (
+                            <>
+                              {clusters.length > 1 && (
+                                <polyline
+                                  fill="none"
+                                  stroke="#818cf8"
+                                  strokeWidth="1.75"
+                                  strokeDasharray="4 2"
+                                  points={polyPts}
+                                />
+                              )}
+                              {clusters.map((cluster, ci) => {
+                                const cx = PAD + cluster.recall * (W - 2 * PAD);
+                                const cy = H - PAD - cluster.precision * (H - 2 * PAD);
+                                const hasBest = cluster.indices.some(
+                                  (idx) =>
+                                    JSON.stringify(sweepData.results[idx].params) ===
+                                    JSON.stringify(sweepData.best.params)
+                                );
+                                const hasSel = cluster.indices.includes(selectedIdx);
+                                const firstIdx = cluster.indices[0];
+                                const labelSummaries = cluster.indices
+                                  .slice(0, 5)
+                                  .map((idx) =>
+                                    Object.entries(sweepData.results[idx].params)
+                                      .map(([k, v]) => `${k}=${v}`)
+                                      .join(", ")
+                                  )
+                                  .join("\n");
+                                return (
+                                  <g
+                                    key={ci}
+                                    className="cursor-pointer"
+                                    onClick={() => setSelectedIdx(firstIdx)}
+                                  >
+                                    <circle
+                                      cx={cx}
+                                      cy={cy}
+                                      r={hasBest ? 7 : hasSel ? 6 : 4.5}
+                                      fill={hasBest ? "#10b981" : hasSel ? "#4f46e5" : "#6366f1"}
+                                      fillOpacity={0.9}
+                                      stroke="#ffffff"
+                                      strokeWidth={1.5}
+                                    >
+                                      <title>
+                                        {`P:${(cluster.precision * 100).toFixed(1)}% R:${(
+                                          cluster.recall * 100
+                                        ).toFixed(1)}% (${cluster.indices.length} 組)\n${labelSummaries}`}
+                                      </title>
+                                    </circle>
+                                    {cluster.indices.length > 1 && (
+                                      <text
+                                        x={cx + 8}
+                                        y={cy - 6}
+                                        fontSize="9"
+                                        fontWeight="600"
+                                        fill="#4338ca"
+                                      >
+                                        ×{cluster.indices.length}
+                                      </text>
+                                    )}
+                                  </g>
+                                );
+                              })}
+                            </>
+                          );
+                        })()}
                       </svg>
                     </div>
 

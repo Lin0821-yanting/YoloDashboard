@@ -182,21 +182,62 @@ def evaluate_run(
     }
 
 
-def _default_sweep_grid(rule_id: str, base_params: Dict[str, Any]) -> Dict[str, List[Any]]:
+def _build_conf_grid(base_conf_threshold: float, upper: float = 0.92, steps: int = 5) -> List[float]:
+    """Anchor min_conf sweep values at or above the project's inference conf_threshold."""
+    low = round(max(0.15, min(0.88, float(base_conf_threshold))), 2)
+    hi = max(round(min(0.96, max(upper, low + 0.08)), 2), low)
+    if steps <= 1 or hi <= low:
+        return [low]
+    step_size = (hi - low) / (steps - 1)
+    vals = sorted({round(min(0.98, low + i * step_size), 2) for i in range(steps)})
+    return vals
+
+
+def _build_scaled_float_grid(cur_val: float, floor_vals: List[float], min_val: float = 0.2) -> List[float]:
+    val = max(min_val, float(cur_val or min_val))
+    if val <= 3.5:
+        return sorted({round(max(min_val, v), 2) for v in [*floor_vals, val]})[:6]
+    return sorted({round(max(min_val, val * m), 2) for m in (0.1, 0.25, 0.5, 0.75, 1.0, 1.25)})
+
+
+def _build_scaled_int_grid(cur_val: int, floor_vals: List[int]) -> List[int]:
+    val = max(1, int(cur_val or 1))
+    if val <= 10:
+        return sorted({max(1, v) for v in [*floor_vals, val]})[:6]
+    return sorted({max(1, int(round(val * m))) for m in (0.2, 0.4, 0.7, 1.0, 1.3)})
+
+
+def _default_sweep_grid(
+    rule_id: str,
+    base_params: Dict[str, Any],
+    base_conf_threshold: float = 0.25,
+) -> Dict[str, List[Any]]:
+    conf_grid = _build_conf_grid(base_conf_threshold)
     if rule_id == "builtin.roi_zone":
         return {
-            "min_conf": [0.2, 0.3, 0.4, 0.5, 0.65],
-            "dwell_seconds": [0.5, 1.0, 1.5, 2.5, 4.0],
+            "min_conf": conf_grid,
+            "dwell_seconds": _build_scaled_float_grid(
+                float(base_params.get("dwell_seconds", 1.5)),
+                [0.5, 1.0, 1.5, 2.5, 4.0],
+            ),
         }
     if rule_id == "builtin.threshold_filter":
         return {
-            "min_conf": [0.2, 0.3, 0.4, 0.5, 0.65],
-            "consecutive_frames": [1, 3, 5, 10, 15],
+            "min_conf": conf_grid,
+            "consecutive_frames": _build_scaled_int_grid(
+                int(base_params.get("consecutive_frames", 3)),
+                [1, 3, 5, 10, 15],
+            ),
         }
+    if rule_id == "builtin.line_crossing":
+        return {"min_conf": conf_grid}
     if rule_id == "custom.littering":
         return {
-            "min_conf": [0.2, 0.3, 0.4, 0.5],
-            "abandon_seconds": [1.0, 2.0, 3.0, 5.0],
+            "min_conf": conf_grid,
+            "abandon_seconds": _build_scaled_float_grid(
+                float(base_params.get("abandon_seconds", 2.0)),
+                [1.0, 2.0, 3.0, 5.0],
+            ),
         }
     # Generic numeric sweep on first up to 2 numeric params
     grid: Dict[str, List[Any]] = {}
@@ -204,12 +245,12 @@ def _default_sweep_grid(rule_id: str, base_params: Dict[str, Any]) -> Dict[str, 
         if isinstance(v, bool):
             continue
         if isinstance(v, int):
-            grid[k] = sorted({max(1, v // 2), v, v * 2, v * 3})
+            grid[k] = _build_scaled_int_grid(v, [1, 3, 5, 10])
         elif isinstance(v, float):
             if "conf" in k.lower():
-                grid[k] = [0.2, 0.3, 0.4, 0.5, 0.65]
+                grid[k] = conf_grid
             else:
-                grid[k] = sorted({round(max(0.1, v * m), 2) for m in (0.5, 1.0, 1.5, 2.0)})
+                grid[k] = _build_scaled_float_grid(v, [0.5, 1.0, 2.0, 4.0])
         if len(grid) >= 2:
             break
     return grid
@@ -259,8 +300,17 @@ def sweep_run_parameters(
     if not target_rule_cfg:
         raise ValueError(f"找不到啟用的規則: {rule_id}")
     target_rule_id = target_rule_cfg["rule_id"]
+    base_conf_threshold = float(base_project.get("conf_threshold", 0.25))
 
-    effective_grid = param_grid if param_grid else _default_sweep_grid(target_rule_id, target_rule_cfg.get("params", {}))
+    effective_grid = (
+        param_grid
+        if param_grid
+        else _default_sweep_grid(
+            target_rule_id,
+            target_rule_cfg.get("params", {}),
+            base_conf_threshold=base_conf_threshold,
+        )
+    )
     if not effective_grid:
         raise ValueError("此規則沒有可掃描的數值參數。")
 
@@ -363,6 +413,11 @@ def sweep_run_parameters(
         "run_id": run_id,
         "rule_id": target_rule_id,
         "param_keys": keys,
+        "default_grid": effective_grid,
+        "conf_threshold": round(base_conf_threshold, 2),
+        "available_rules": [
+            {"rule_id": r["rule_id"], "params": r.get("params", {})} for r in enabled_rules
+        ],
         "combo_count": len(results),
         "total_frames": total_frames,
         "gt_count": total_gts,
