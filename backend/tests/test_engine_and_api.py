@@ -999,6 +999,98 @@ def test_dynamic_sweep_grid_and_project_preprocess_ops(isolated_env, monkeypatch
         assert abs(b_ch - r_ch) < 2.0 and abs(g_ch - r_ch) < 2.0
 
 
+def test_multi_rule_gt_and_sweep_isolation(isolated_env, monkeypatch):
+    """Ensure ROI & Line Crossing GTs coexist independently and sweep evaluates only the target rule."""
+    vid_dir = isolated_env / "multi_rule"
+    vid_dir.mkdir(parents=True, exist_ok=True)
+    clip = _make_sample_video(vid_dir / "multi.mp4", num_frames=30, fps=10.0)
+
+    # Track 1 crosses line at t=0.1s and stays in zone_a only 1.0s (t=1.0s..2.0s)
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key="default"):
+        idx = getattr(fake_infer, "_idx", 0)
+        fake_infer._idx = (idx + 1) % 30
+        if idx == 0:
+            return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40, 80, 100, 160), track_id=1)]
+        if idx == 1:
+            # Crosses vertical line at x=0.5 (160px)
+            return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(190, 80, 250, 160), track_id=1)]
+        if 10 <= idx <= 20:
+            # Stays inside zone_a [0.55..0.95, 0.2..0.8] -> (176..304, 48..192) for 1.0s
+            return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(200, 80, 260, 160), track_id=1)]
+        return []
+
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
+
+    rois = [
+        {"id": "zone_a", "name": "zone_a", "type": "polygon", "points": [[0.55, 0.2], [0.95, 0.2], [0.95, 0.8], [0.55, 0.8]]},
+        {"id": "line_1", "name": "line_1", "type": "line", "points": [[0.5, 0.0], [0.5, 1.0]]},
+    ]
+    rules = [
+        {"rule_id": "builtin.roi_zone", "enabled": True, "params": {"roi_name": "zone_a", "target_classes": "person", "min_conf": 0.4, "dwell_seconds": 0.5}},
+        {"rule_id": "builtin.line_crossing", "enabled": True, "params": {"line_name": "line_1", "target_classes": "person", "min_conf": 0.4, "direction": "A_to_B"}},
+    ]
+
+    with TestClient(app) as client:
+        proj_id = client.post(
+            "/api/projects",
+            json={
+                "name": "Multi Rule GT Isolation",
+                "model_path": "yolo11n.pt",
+                "source_type": "video",
+                "source_uri": str(clip),
+                "rois": rois,
+                "rules": rules,
+            },
+        ).json()["project"]["id"]
+        run_id = client.post("/api/runs/start", json={"project_id": proj_id}).json()["run"]["id"]
+        for _ in range(50):
+            if client.get(f"/api/runs/{run_id}").json()["run"]["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+
+        vid_id = client.get(f"/api/runs/{run_id}/videos").json()["videos"][0]["id"]
+        # Add both a Line Crossing GT (0.0..0.3s) and an ROI GT (1.5..2.0s)
+        gt_line = client.post(
+            f"/api/videos/{vid_id}/ground-truth",
+            json={"label": "alert", "start_sec": 0.0, "end_sec": 0.3},
+        ).json()["ground_truth"]
+        patch_res = client.patch(
+            f"/api/ground-truth/{gt_line['id']}",
+            json={"label": "builtin.line_crossing"},
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["ground_truth"]["label"] == "builtin.line_crossing"
+
+        client.post(
+            f"/api/videos/{vid_id}/ground-truth",
+            json={"label": "builtin.roi_zone", "start_sec": 1.5, "end_sec": 2.0},
+        )
+
+        ev_all = client.post(f"/api/runs/{run_id}/evaluate").json()
+        assert ev_all["tp"] == 2
+        assert ev_all["fp"] == 0
+        assert ev_all["fn"] == 0
+        assert ev_all["per_rule"]["builtin.roi_zone"]["tp"] == 1
+        assert ev_all["per_rule"]["builtin.line_crossing"]["tp"] == 1
+
+        # Sweep ROI across dwell [0.5, 3.0]: at dwell=3.0, ROI triggers 0 alerts -> Recall MUST drop to 0.0!
+        # Previously line_crossing fired alongside and kept Recall=1.0!
+        sw = client.post(
+            f"/api/runs/{run_id}/sweep",
+            json={
+                "rule_id": "builtin.roi_zone",
+                "param_grid": {"min_conf": [0.4], "dwell_seconds": [0.5, 3.0]},
+            },
+        ).json()
+        assert sw["gt_count"] == 1
+        by_dwell = {pt["params"]["dwell_seconds"]: pt for pt in sw["results"]}
+        assert by_dwell[0.5]["recall"] == 1.0
+        assert by_dwell[0.5]["total_alerts"] == 1
+        assert by_dwell[3.0]["recall"] == 0.0
+        assert by_dwell[3.0]["total_alerts"] == 0
+
+
+
 
 
 

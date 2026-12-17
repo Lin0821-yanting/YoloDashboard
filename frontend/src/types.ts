@@ -172,6 +172,7 @@ export interface VideoRecord {
 export interface VideoEvent {
   id: string;
   video_id: string;
+  rule_id?: string;
   rule_name: string;
   level: "ok" | "warn" | "alert";
   start_frame: number;
@@ -368,6 +369,7 @@ export interface GroundTruthEvent {
 
 export interface RunEvaluationResult {
   run_id: string;
+  rule_id?: string | null;
   video_count: number;
   annotated_video_count: number;
   pred_count: number;
@@ -395,6 +397,19 @@ export interface RunEvaluationResult {
     recall: number;
     f1: number;
   }[];
+  per_rule?: Record<
+    string,
+    {
+      pred_count: number;
+      gt_count: number;
+      tp: number;
+      fp: number;
+      fn: number;
+      precision: number;
+      recall: number;
+      f1: number;
+    }
+  >;
 }
 
 export interface SweepPoint {

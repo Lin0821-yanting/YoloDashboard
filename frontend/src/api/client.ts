@@ -203,11 +203,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateGroundTruth: (gtId: string, payload: { label?: string; note?: string }) =>
+    apiFetch<{ ground_truth: GroundTruthEvent }>(`/api/ground-truth/${gtId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
   deleteGroundTruth: (gtId: string) =>
     apiFetch<{ deleted: boolean }>(`/api/ground-truth/${gtId}`, { method: "DELETE" }),
 
-  evaluateRun: (runId: string) =>
-    apiFetch<RunEvaluationResult>(`/api/runs/${runId}/evaluate`, { method: "POST" }),
+  evaluateRun: (runId: string, ruleId?: string) =>
+    apiFetch<RunEvaluationResult>(
+      ruleId
+        ? `/api/runs/${runId}/evaluate?rule_id=${encodeURIComponent(ruleId)}`
+        : `/api/runs/${runId}/evaluate`,
+      { method: "POST" }
+    ),
   sweepRun: (
     runId: string,
     payload?: {

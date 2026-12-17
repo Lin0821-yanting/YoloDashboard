@@ -8,6 +8,7 @@ from app.database import (
     delete_ground_truth,
     get_video,
     list_ground_truth,
+    update_ground_truth,
 )
 from app.engine.evaluation import (
     benchmark_run_strides,
@@ -27,6 +28,11 @@ class GroundTruthCreateRequest(BaseModel):
     start_frame: int = Field(default=0, ge=0)
     end_frame: int = Field(default=0, ge=0)
     note: str = ""
+
+
+class GroundTruthUpdateRequest(BaseModel):
+    label: Optional[str] = None
+    note: Optional[str] = None
 
 
 class SweepRequest(BaseModel):
@@ -64,6 +70,14 @@ def api_add_ground_truth(video_id: str, payload: GroundTruthCreateRequest):
     return {"ground_truth": item}
 
 
+@router.patch("/api/ground-truth/{gt_id}")
+def api_update_ground_truth(gt_id: str, payload: GroundTruthUpdateRequest):
+    item = update_ground_truth(gt_id, label=payload.label, note=payload.note)
+    if not item:
+        raise HTTPException(status_code=404, detail="Ground truth event not found")
+    return {"ground_truth": item}
+
+
 @router.delete("/api/ground-truth/{gt_id}")
 def api_delete_ground_truth(gt_id: str):
     ok = delete_ground_truth(gt_id)
@@ -76,11 +90,17 @@ def api_delete_ground_truth(gt_id: str):
 @router.post("/api/runs/{run_id}/evaluate")
 def api_evaluate_run(
     run_id: str,
+    rule_id: Optional[str] = Query(default=None),
     iou_threshold: float = Query(default=0.05, ge=0.0, le=1.0),
     tolerance_sec: float = Query(default=1.0, ge=0.0, le=10.0),
 ):
     try:
-        return evaluate_run(run_id, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        return evaluate_run(
+            run_id,
+            rule_id=rule_id,
+            iou_threshold=iou_threshold,
+            tolerance_sec=tolerance_sec,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 

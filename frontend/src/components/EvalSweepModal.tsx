@@ -236,7 +236,16 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
                     </div>
                   )}
 
-                  {new Set(sweepData.results.map((r) => `${r.recall.toFixed(3)}:${r.precision.toFixed(3)}`)).size <= 1 && (
+                  {sweepData.gt_count === 0 && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[11px] text-rose-800">
+                      <span>
+                        尚未找到對應規則 <strong className="font-mono">{sweepData.rule_id}</strong> 的 GT 標註（目前多規則 GT 已獨立計算）：請先至「真實標註 (GT)」切換成該規則並標註後再掃描。
+                      </span>
+                    </div>
+                  )}
+
+                  {sweepData.gt_count > 0 &&
+                    new Set(sweepData.results.map((r) => `${r.recall.toFixed(3)}:${r.precision.toFixed(3)}`)).size <= 1 && (
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2 text-[11px] text-indigo-900">
                       <span>
                         目前網格內各組參數產出的 (Precision, Recall) 完全重疊，可於上方輸入框加大或縮小數值範圍後再點擊「立即掃描多組參數」。

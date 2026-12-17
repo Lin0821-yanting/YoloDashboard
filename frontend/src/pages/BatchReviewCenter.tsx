@@ -63,6 +63,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   // WBS-B1 / A2 / B2 / B3 states
   const [annotateMode, setAnnotateMode] = useState(false);
   const [gtEvents, setGtEvents] = useState<GroundTruthEvent[]>([]);
+  const [gtRuleLabel, setGtRuleLabel] = useState<string>("builtin.roi_zone");
   const [gtMarkStart, setGtMarkStart] = useState<number | null>(null);
   const [evaluation, setEvaluation] = useState<RunEvaluationResult | null>(null);
   const [sweepModalOpen, setSweepModalOpen] = useState(false);
@@ -546,6 +547,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           const end = Math.max(gtMarkStart, currentTime);
           api
             .addGroundTruth(currentVideoId, {
+              label: gtRuleLabel || "alert",
               start_sec: Number(s.toFixed(2)),
               end_sec: Number(Math.max(s + 0.5, end).toFixed(2)),
               start_frame: Math.round(s * fps),
@@ -577,22 +579,53 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     playback,
     annotateMode,
     gtMarkStart,
+    gtRuleLabel,
     currentVideoId,
     selectedRunId,
   ]);
 
-  const handleMarkGtBoundary = async (kind: "in" | "out") => {
+  const gtRuleOptions = useMemo(() => {
+    const labelMap: Record<string, string> = {
+      "builtin.roi_zone": "ROI 停留",
+      "builtin.line_crossing": "人流越線",
+      "builtin.threshold_filter": "目標防抖",
+      "builtin.object_relation": "物件配對",
+      "custom.littering": "亂丟物品",
+      alert: "通用 (全規則)",
+    };
+    const activeRun = runs.find((r) => r.id === selectedRunId);
+    const enabledIds = (activeRun?.config_snapshot?.rules || [])
+      .filter((r) => r.enabled)
+      .map((r) => r.rule_id);
+    const base = enabledIds.length > 0 ? enabledIds : ["builtin.roi_zone", "builtin.line_crossing"];
+    const unique = Array.from(new Set([...base, "alert"]));
+    return unique.map((id) => ({ value: id, title: labelMap[id] || id }));
+  }, [runs, selectedRunId]);
+
+  useEffect(() => {
+    if (gtRuleOptions.length > 0 && !gtRuleOptions.some((o) => o.value === gtRuleLabel)) {
+      setGtRuleLabel(gtRuleOptions[0].value);
+    }
+  }, [gtRuleOptions, gtRuleLabel]);
+
+  const handleMarkGtBoundary = async (kind: "in" | "out" | "instant") => {
     if (!currentVideoId) return;
     if (kind === "in") {
       setGtMarkStart(currentTime);
       setEventJumpTip(`已設起點 ${currentTime.toFixed(1)}s，移動時間軸後點「設終點 [O]」`);
       return;
     }
-    const startSec = gtMarkStart ?? Math.max(0, currentTime - 2.0);
-    const s = Math.min(startSec, currentTime);
-    const e = Math.max(s + 0.5, Math.max(startSec, currentTime));
     const fps = playback?.fps || 30;
+    const s =
+      kind === "instant"
+        ? Math.max(0, currentTime - 0.5)
+        : Math.min(gtMarkStart ?? Math.max(0, currentTime - 2.0), currentTime);
+    const e =
+      kind === "instant"
+        ? Math.max(s + 0.5, currentTime + 0.5)
+        : Math.max(s + 0.5, Math.max(gtMarkStart ?? Math.max(0, currentTime - 2.0), currentTime));
     await api.addGroundTruth(currentVideoId, {
+      label: gtRuleLabel || "alert",
       start_sec: Number(s.toFixed(2)),
       end_sec: Number(e.toFixed(2)),
       start_frame: Math.round(s * fps),
@@ -601,7 +634,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     const r = await api.listGroundTruth(currentVideoId);
     setGtEvents(r.ground_truth);
     setGtMarkStart(null);
-    setEventJumpTip("已新增真實標註 (GT)");
+    setEventJumpTip(kind === "instant" ? "已標記此刻瞬間事件 (GT)" : "已新增真實標註 (GT)");
     if (selectedRunId) {
       setEvaluation(await api.evaluateRun(selectedRunId));
     }
@@ -611,10 +644,21 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     if (!selectedRunId) return;
     const ev = await api.evaluateRun(selectedRunId);
     setEvaluation(ev);
+    const ruleSummary = ev.per_rule
+      ? Object.entries(ev.per_rule)
+          .map(
+            ([rid, rs]) =>
+              `${rid.replace("builtin.", "")}: P ${(rs.precision * 100).toFixed(0)}%/R ${(
+                rs.recall * 100
+              ).toFixed(0)}% (GT=${rs.gt_count})`
+          )
+          .join(" | ")
+      : "";
     setBannerMsg(
       `評估完成：Precision ${(ev.precision * 100).toFixed(1)}% · Recall ${(ev.recall * 100).toFixed(
         1
-      )}% · F1 ${(ev.f1 * 100).toFixed(1)}%（TP=${ev.tp}, FP=${ev.fp}, FN=${ev.fn}）`
+      )}% · F1 ${(ev.f1 * 100).toFixed(1)}%（TP=${ev.tp}, FP=${ev.fp}, FN=${ev.fn}）` +
+        (ruleSummary ? ` · ${ruleSummary}` : "")
     );
   };
 
@@ -868,7 +912,28 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
 
               {annotateMode ? (
                 <div className="flex flex-1 flex-col gap-2 overflow-hidden">
-                  <div className="flex gap-1.5 text-[11px]">
+                  {/* Rule type selector so ROI & Line Crossing GTs can coexist */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {gtRuleOptions.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGtRuleLabel(opt.value)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                          gtRuleLabel === opt.value
+                            ? opt.value === "builtin.line_crossing"
+                              ? "bg-amber-600 text-white"
+                              : opt.value === "builtin.roi_zone"
+                              ? "bg-violet-600 text-white"
+                              : "bg-zinc-900 text-white"
+                            : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                        }`}
+                      >
+                        {opt.title}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
                     <button
                       onClick={() => handleMarkGtBoundary("in")}
                       className="flex-1 rounded-full border border-zinc-200 bg-zinc-50 py-1 font-semibold text-zinc-800 hover:bg-zinc-100"
@@ -881,24 +946,60 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     >
                       設終點儲存 [O]
                     </button>
+                    <button
+                      onClick={() => handleMarkGtBoundary("instant")}
+                      title="一鍵記錄目前時間點前後 ±0.5s（適合越線瞬間）"
+                      className="w-full rounded-full border border-amber-300 bg-amber-50 py-1 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      ＋ 一鍵標記此刻瞬間 (±0.5s)
+                    </button>
                   </div>
                   <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
                     {gtEvents.map((g, gi) => {
                       const isFn = evaluation?.fn_gt_ids?.includes(g.id);
+                      const isLine = g.label === "builtin.line_crossing";
+                      const isRoi = g.label === "builtin.roi_zone";
                       return (
                         <div
                           key={g.id}
                           onClick={() => seekTo(Math.max(0, g.start_sec - 0.3))}
-                          className={`flex cursor-pointer items-center justify-between rounded-xl border px-2.5 py-1.5 ${
-                            isFn ? "border-amber-300 bg-amber-50/70" : "border-emerald-200 bg-emerald-50/50"
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+                            isFn
+                              ? "border-amber-300 bg-amber-50/70"
+                              : isLine
+                              ? "border-amber-200 bg-amber-50/35"
+                              : isRoi
+                              ? "border-violet-200 bg-violet-50/35"
+                              : "border-emerald-200 bg-emerald-50/50"
                           }`}
                         >
-                          <div>
-                            <div className="font-mono font-semibold text-zinc-800">
-                              GT #{gi + 1} · {g.start_sec.toFixed(1)}s ~ {g.end_sec.toFixed(1)}s
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 font-mono font-semibold text-zinc-800">
+                              <span>
+                                #{gi + 1} · {g.start_sec.toFixed(1)}s ~ {g.end_sec.toFixed(1)}s
+                              </span>
+                              <select
+                                value={g.label || "alert"}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={async (e) => {
+                                  e.stopPropagation();
+                                  await api.updateGroundTruth(g.id, { label: e.target.value });
+                                  if (currentVideoId) {
+                                    setGtEvents((await api.listGroundTruth(currentVideoId)).ground_truth);
+                                  }
+                                  if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+                                }}
+                                className="rounded border border-zinc-200 bg-white px-1 py-0.5 font-sans text-[10px] font-medium text-zinc-700"
+                              >
+                                {gtRuleOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.title}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                             <div className="text-[10px] text-zinc-500">
-                              {isFn ? "FN 漏報（規則未抓到）" : "已命中 / 標註"}
+                              {isFn ? "FN 漏報（對應規則未抓到）" : "已命中 / 標註"}
                             </div>
                           </div>
                           <button
@@ -1171,12 +1272,19 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                       const leftPct = (g.start_sec / duration) * 100;
                       const widthPct = Math.max(1.5, ((g.end_sec - g.start_sec) / duration) * 100);
                       const isFn = evaluation?.fn_gt_ids?.includes(g.id);
+                      const ruleColor = isFn
+                        ? "bg-amber-500"
+                        : g.label === "builtin.line_crossing"
+                        ? "bg-orange-500"
+                        : g.label === "builtin.roi_zone"
+                        ? "bg-violet-600"
+                        : "bg-emerald-700";
                       return (
                         <div
                           key={g.id}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`GT (${isFn ? "FN 漏報" : "TP 命中"}): ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s`}
-                          className={`absolute bottom-0 h-1 ${isFn ? "bg-amber-500" : "bg-emerald-700"}`}
+                          title={`GT [${g.label}] (${isFn ? "FN 漏報" : "TP 命中"}): ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s`}
+                          className={`absolute bottom-0 h-1 ${ruleColor}`}
                         />
                       );
                     })}

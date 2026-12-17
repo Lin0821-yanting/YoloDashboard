@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.database import (
     get_project,
     get_run,
+    infer_rule_id,
     list_events,
     list_ground_truth,
     list_videos,
@@ -103,12 +104,135 @@ def match_intervals(
     }
 
 
+def _event_rule_key(ev: Dict[str, Any]) -> str:
+    return (ev.get("rule_id") or infer_rule_id(ev.get("rule_name", "")) or ev.get("rule_name") or "").strip()
+
+
+def _select_gts_for_rule(gts: List[Dict[str, Any]], target_rule_id: str) -> List[Dict[str, Any]]:
+    has_typed = any((g.get("label") or "alert") not in ("", "alert") for g in gts)
+    if has_typed:
+        return [g for g in gts if (g.get("label") or "") == target_rule_id]
+    return [g for g in gts if (g.get("label") or "alert") in ("", "alert")]
+
+
+def _compute_prf(tp: int, fp: int, fn: int, gt_count: int) -> Tuple[float, float, float]:
+    precision = tp / (tp + fp) if (tp + fp) > 0 else (1.0 if gt_count == 0 else 0.0)
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    return round(precision, 4), round(recall, 4), round(f1, 4)
+
+
+def _match_video_events(
+    preds: List[Dict[str, Any]],
+    gts: List[Dict[str, Any]],
+    rule_id: Optional[str],
+    iou_threshold: float,
+    tolerance_sec: float,
+) -> Dict[str, Any]:
+    if rule_id:
+        f_preds = [p for p in preds if _event_rule_key(p) == rule_id]
+        f_gts = _select_gts_for_rule(gts, rule_id)
+        m = match_intervals(f_preds, f_gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        return {
+            **m,
+            "pred_count": len(f_preds),
+            "gt_count": len(f_gts),
+            "per_rule": {
+                rule_id: {
+                    "pred_count": len(f_preds),
+                    "gt_count": len(f_gts),
+                    "tp": m["tp"],
+                    "fp": m["fp"],
+                    "fn": m["fn"],
+                }
+            },
+        }
+
+    typed_rules = sorted({str(g.get("label")) for g in gts if (g.get("label") or "alert") not in ("", "alert")})
+    if not typed_rules:
+        m = match_intervals(preds, gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        return {
+            **m,
+            "pred_count": len(preds),
+            "gt_count": len(gts),
+            "per_rule": {},
+        }
+
+    preds_by_rule: Dict[str, List[Dict[str, Any]]] = {}
+    for p in preds:
+        preds_by_rule.setdefault(_event_rule_key(p), []).append(p)
+
+    tp_pred_ids: List[str] = []
+    fp_pred_ids: List[str] = []
+    fn_gt_ids: List[str] = []
+    tp = fp = fn = 0
+    per_rule: Dict[str, Dict[str, int]] = {}
+
+    for rid in typed_rules:
+        r_preds = preds_by_rule.get(rid, [])
+        r_gts = [g for g in gts if g.get("label") == rid]
+        m = match_intervals(r_preds, r_gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        tp += m["tp"]
+        fp += m["fp"]
+        fn += m["fn"]
+        tp_pred_ids.extend(m["tp_pred_ids"])
+        fp_pred_ids.extend(m["fp_pred_ids"])
+        fn_gt_ids.extend(m["fn_gt_ids"])
+        per_rule[rid] = {
+            "pred_count": len(r_preds),
+            "gt_count": len(r_gts),
+            "tp": m["tp"],
+            "fp": m["fp"],
+            "fn": m["fn"],
+        }
+
+    other_preds = [p for rid, plist in preds_by_rule.items() if rid not in typed_rules for p in plist]
+    generic_gts = [g for g in gts if (g.get("label") or "alert") in ("", "alert")]
+    if generic_gts:
+        m = match_intervals(other_preds, generic_gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        tp += m["tp"]
+        fp += m["fp"]
+        fn += m["fn"]
+        tp_pred_ids.extend(m["tp_pred_ids"])
+        fp_pred_ids.extend(m["fp_pred_ids"])
+        fn_gt_ids.extend(m["fn_gt_ids"])
+    elif other_preds:
+        for rid, plist in preds_by_rule.items():
+            if rid not in typed_rules:
+                fp += len(plist)
+                fp_pred_ids.extend([p["id"] for p in plist if p.get("id")])
+                per_rule[rid] = {
+                    "pred_count": len(plist),
+                    "gt_count": 0,
+                    "tp": 0,
+                    "fp": len(plist),
+                    "fn": 0,
+                }
+
+    precision, recall, f1 = _compute_prf(tp, fp, fn, len(gts))
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "pred_count": len(preds),
+        "gt_count": len(gts),
+        "tp_pred_ids": tp_pred_ids,
+        "fp_pred_ids": fp_pred_ids,
+        "fn_gt_ids": fn_gt_ids,
+        "per_rule": per_rule,
+    }
+
+
 def evaluate_run(
     run_id: str,
+    rule_id: Optional[str] = None,
     iou_threshold: float = 0.05,
     tolerance_sec: float = 1.0,
 ) -> Dict[str, Any]:
-    """Evaluate all videos in a run against stored Ground Truth annotations."""
+    """Evaluate all videos in a run against stored Ground Truth annotations (optionally scoped by rule_id)."""
     run_rec = get_run(run_id)
     if not run_rec:
         raise KeyError(f"Run not found: {run_id}")
@@ -125,16 +249,23 @@ def evaluate_run(
     fp_pred_ids: List[str] = []
     fn_gt_ids: List[str] = []
     per_video: List[Dict[str, Any]] = []
+    per_rule_acc: Dict[str, Dict[str, int]] = {}
 
     for v in videos:
         preds = list_events(v["id"])
         gts = list_ground_truth(v["id"])
-        total_preds += len(preds)
-        total_gts += len(gts)
-        if len(gts) > 0:
+        res = _match_video_events(
+            preds,
+            gts,
+            rule_id=rule_id,
+            iou_threshold=iou_threshold,
+            tolerance_sec=tolerance_sec,
+        )
+        total_preds += res["pred_count"]
+        total_gts += res["gt_count"]
+        if res["gt_count"] > 0:
             annotated_videos += 1
 
-        res = match_intervals(preds, gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
         total_tp += res["tp"]
         total_fp += res["fp"]
         total_fn += res["fn"]
@@ -142,12 +273,17 @@ def evaluate_run(
         fp_pred_ids.extend(res["fp_pred_ids"])
         fn_gt_ids.extend(res["fn_gt_ids"])
 
+        for rid, stats in res["per_rule"].items():
+            cur = per_rule_acc.setdefault(rid, {"pred_count": 0, "gt_count": 0, "tp": 0, "fp": 0, "fn": 0})
+            for k in ("pred_count", "gt_count", "tp", "fp", "fn"):
+                cur[k] += stats[k]
+
         per_video.append(
             {
                 "video_id": v["id"],
                 "filename": v["filename"],
-                "pred_count": len(preds),
-                "gt_count": len(gts),
+                "pred_count": res["pred_count"],
+                "gt_count": res["gt_count"],
                 "tp": res["tp"],
                 "fp": res["fp"],
                 "fn": res["fn"],
@@ -157,12 +293,15 @@ def evaluate_run(
             }
         )
 
-    precision = total_tp / (total_tp + total_fp) if (total_tp + total_fp) > 0 else (1.0 if total_gts == 0 else 0.0)
-    recall = total_tp / (total_tp + total_fn) if (total_tp + total_fn) > 0 else (1.0 if total_preds == 0 else 0.0)
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    precision, recall, f1 = _compute_prf(total_tp, total_fp, total_fn, total_gts)
+    per_rule_summary: Dict[str, Dict[str, Any]] = {}
+    for rid, s in per_rule_acc.items():
+        rp, rr, rf1 = _compute_prf(s["tp"], s["fp"], s["fn"], s["gt_count"])
+        per_rule_summary[rid] = {**s, "precision": rp, "recall": rr, "f1": rf1}
 
     return {
         "run_id": run_id,
+        "rule_id": rule_id,
         "video_count": len(videos),
         "annotated_video_count": annotated_videos,
         "pred_count": total_preds,
@@ -170,15 +309,16 @@ def evaluate_run(
         "tp": total_tp,
         "fp": total_fp,
         "fn": total_fn,
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-        "f1": round(f1, 4),
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
         "iou_threshold": iou_threshold,
         "tolerance_sec": tolerance_sec,
         "tp_pred_ids": tp_pred_ids,
         "fp_pred_ids": fp_pred_ids,
         "fn_gt_ids": fn_gt_ids,
         "per_video": per_video,
+        "per_rule": per_rule_summary,
     }
 
 
@@ -335,7 +475,8 @@ def sweep_run_parameters(
             )
             for item in raw_frames
         ]
-        gts = list_ground_truth(v["id"])
+        raw_gts = list_ground_truth(v["id"])
+        gts = _select_gts_for_rule(raw_gts, target_rule_id)
         total_frames += len(parsed_frames)
         total_gts += len(gts)
         preloaded.append({"video": v, "frames": parsed_frames, "gts": gts})
@@ -345,10 +486,10 @@ def sweep_run_parameters(
     sweep_t0 = time.perf_counter()
 
     for combo in combos:
-        rules_cfg = copy.deepcopy(base_project.get("rules", []))
-        for rcfg in rules_cfg:
-            if rcfg.get("rule_id") == target_rule_id:
-                rcfg.setdefault("params", {}).update(combo)
+        isolated_rule_cfg = copy.deepcopy(target_rule_cfg)
+        isolated_rule_cfg["enabled"] = True
+        isolated_rule_cfg.setdefault("params", {}).update(combo)
+        rules_cfg = [isolated_rule_cfg]
 
         combo_t0 = time.perf_counter()
         tp = fp = fn = total_alerts = 0
@@ -384,9 +525,7 @@ def sweep_run_parameters(
             fp += m["fp"]
             fn += m["fn"]
 
-        precision = tp / (tp + fp) if (tp + fp) > 0 else (1.0 if total_gts == 0 else 0.0)
-        recall = tp / (tp + fn) if (tp + fn) > 0 else (1.0 if total_alerts == 0 else 0.0)
-        f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+        precision, recall, f1 = _compute_prf(tp, fp, fn, total_gts)
         combo_ms = (time.perf_counter() - combo_t0) * 1000.0
         results.append(
             {
@@ -395,9 +534,9 @@ def sweep_run_parameters(
                 "fp": fp,
                 "fn": fn,
                 "total_alerts": total_alerts,
-                "precision": round(precision, 4),
-                "recall": round(recall, 4),
-                "f1": round(f1, 4),
+                "precision": precision,
+                "recall": recall,
+                "f1": f1,
                 "elapsed_ms": round(combo_ms, 2),
             }
         )

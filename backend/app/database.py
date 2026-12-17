@@ -90,6 +90,7 @@ def init_db(db_path: Optional[Path] = None) -> None:
             CREATE TABLE IF NOT EXISTS events (
                 id TEXT PRIMARY KEY,
                 video_id TEXT NOT NULL,
+                rule_id TEXT NOT NULL DEFAULT '',
                 rule_name TEXT NOT NULL,
                 level TEXT NOT NULL,
                 start_frame INTEGER NOT NULL,
@@ -127,6 +128,9 @@ def init_db(db_path: Optional[Path] = None) -> None:
         run_cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
         if "config_snapshot_json" not in run_cols:
             conn.execute("ALTER TABLE runs ADD COLUMN config_snapshot_json TEXT NOT NULL DEFAULT '{}'")
+        ev_cols = {r[1] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
+        if "rule_id" not in ev_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN rule_id TEXT NOT NULL DEFAULT ''")
 
 
 def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
@@ -194,10 +198,25 @@ def _row_to_video(row: sqlite3.Row) -> Dict[str, Any]:
     }
 
 
+_RULE_NAME_TO_ID = {
+    "ROI 區域侵入與停留警報": "builtin.roi_zone",
+    "虛擬越線計數警報": "builtin.line_crossing",
+    "類別與數量防抖警報": "builtin.threshold_filter",
+    "多物件配對關係檢查": "builtin.object_relation",
+}
+
+
+def infer_rule_id(rule_name: str) -> str:
+    return _RULE_NAME_TO_ID.get(rule_name or "", "")
+
+
 def _row_to_event(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = row.keys()
+    raw_rid = (row["rule_id"] if "rule_id" in keys else "") or ""
     return {
         "id": row["id"],
         "video_id": row["video_id"],
+        "rule_id": raw_rid or infer_rule_id(row["rule_name"]),
         "rule_name": row["rule_name"],
         "level": row["level"],
         "start_frame": row["start_frame"],
@@ -479,14 +498,16 @@ def replace_video_events(video_id: str, events: List[Dict[str, Any]], db_path: O
     with db_session(db_path) as conn:
         conn.execute("DELETE FROM events WHERE video_id = ?", (video_id,))
         for ev in events:
+            rid = ev.get("rule_id") or infer_rule_id(ev["rule_name"])
             conn.execute(
                 """
-                INSERT INTO events (id, video_id, rule_name, level, start_frame, end_frame, start_sec, end_sec, message, metrics_json, snapshot_path)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO events (id, video_id, rule_id, rule_name, level, start_frame, end_frame, start_sec, end_sec, message, metrics_json, snapshot_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ev.get("id") or str(uuid.uuid4()),
                     video_id,
+                    rid,
                     ev["rule_name"],
                     ev["level"],
                     int(ev["start_frame"]),
@@ -544,6 +565,26 @@ def add_ground_truth(
         )
         row = conn.execute("SELECT * FROM ground_truth_events WHERE id = ?", (gt_id,)).fetchone()
         return _row_to_ground_truth(row)
+
+
+def update_ground_truth(
+    gt_id: str,
+    label: Optional[str] = None,
+    note: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM ground_truth_events WHERE id = ?", (gt_id,)).fetchone()
+        if not row:
+            return None
+        next_label = row["label"] if label is None else str(label)
+        next_note = row["note"] if note is None else str(note)
+        conn.execute(
+            "UPDATE ground_truth_events SET label = ?, note = ? WHERE id = ?",
+            (next_label, next_note, gt_id),
+        )
+        updated = conn.execute("SELECT * FROM ground_truth_events WHERE id = ?", (gt_id,)).fetchone()
+        return _row_to_ground_truth(updated)
 
 
 def delete_ground_truth(gt_id: str, db_path: Optional[Path] = None) -> bool:
