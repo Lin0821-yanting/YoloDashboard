@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.11.1] - 2026-12-18
+### Fixed & Changed
+- **資料集標註畫布調整框修復與放大操作（`DatasetStudio.tsx`）**：
+  - 修復畫完框儲存後立即清除 `selectedBoxId` 導致控制點消失的問題，並改採 `window` 層級指標事件追蹤＋最上層 **8 向縮放控制點**（四角 `nw/ne/sw/se`＋四邊 `n/s/e/w` 加大透明感應熱區），畫完或點選框即可直接拖拉調整大小。
+  - 新增 **「放大標記區 (`[F]`)」一鍵展開畫布** 與 **縮放檢視控制（`50%～350%`、`Ctrl + 滾輪` 縮放、自動置中捲動）**，方便精細框選高解析度影片與遠距小目標。
+- **聚焦純手動標註與自訂 `Train / Val / Test` 比例切分（`DatasetStudio.tsx`, `routers/dataset.py`, `database.py`）**：
+  - 移除 AI 自動預標註流程與相關介面/端點，精簡標註操作動線。
+  - 新增 **自訂 `Train / Val / Test` 比例切分**（`POST /api/datasets/{id}/auto-split` 支援三組權重／百分比＋最大餘額法精準分配與預設組合），單張圖片與左側清單同步支援 `Train / Val / Test` 標籤，匯出 YOLO ZIP 時自動建立對應 `images/test`、`labels/test` 與 `data.yaml` 的 `test` 路徑。
+
 ## [v0.11.0] - 2026-12-18
 ### Added
 - **YOLO 資料集標註工作台（`DatasetStudio.tsx`, `routers/dataset.py`, `database.py`）**：

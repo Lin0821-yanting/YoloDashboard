@@ -786,6 +786,10 @@ def normalize_dataset_annotations(
     return out
 
 
+def normalize_dataset_split(split: Optional[str]) -> str:
+    return split if split in ("train", "val", "test") else "train"
+
+
 def _row_to_dataset(row: sqlite3.Row, stats: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
     s = stats or {}
     return {
@@ -800,6 +804,7 @@ def _row_to_dataset(row: sqlite3.Row, stats: Optional[Dict[str, int]] = None) ->
         "box_count": int(s.get("box_count", 0)),
         "train_count": int(s.get("train_count", 0)),
         "val_count": int(s.get("val_count", 0)),
+        "test_count": int(s.get("test_count", 0)),
     }
 
 
@@ -812,7 +817,7 @@ def _row_to_dataset_item(row: sqlite3.Row) -> Dict[str, Any]:
         "image_path": row["image_path"],
         "width": int(row["width"]),
         "height": int(row["height"]),
-        "split": "val" if row["split"] == "val" else "train",
+        "split": normalize_dataset_split(row["split"]),
         "source_info": row["source_info"] or "",
         "annotations": anns,
         "box_count": len(anns),
@@ -827,23 +832,21 @@ def _compute_dataset_stats(conn: sqlite3.Connection, dataset_id: str) -> Dict[st
     ).fetchall()
     labeled = 0
     boxes = 0
-    train_cnt = 0
-    val_cnt = 0
+    counts = {"train": 0, "val": 0, "test": 0}
     for r in rows:
         anns = json.loads(r["annotations_json"] or "[]")
         if len(anns) > 0:
             labeled += 1
             boxes += len(anns)
-        if r["split"] == "val":
-            val_cnt += 1
-        else:
-            train_cnt += 1
+        sp = normalize_dataset_split(r["split"])
+        counts[sp] += 1
     return {
         "item_count": len(rows),
         "labeled_count": labeled,
         "box_count": boxes,
-        "train_count": train_cnt,
-        "val_count": val_cnt,
+        "train_count": counts["train"],
+        "val_count": counts["val"],
+        "test_count": counts["test"],
     }
 
 
@@ -985,7 +988,7 @@ def create_dataset_item(
 ) -> Dict[str, Any]:
     iid = item_id or str(uuid.uuid4())
     now = utc_now_iso()
-    norm_split = "val" if split == "val" else "train"
+    norm_split = normalize_dataset_split(split)
     with db_session(db_path) as conn:
         ds_row = conn.execute("SELECT classes_json FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
         num_classes = len(json.loads(ds_row["classes_json"] or '["person"]')) if ds_row else 1
@@ -1030,7 +1033,7 @@ def update_dataset_item(
             if annotations is None
             else normalize_dataset_annotations(annotations, num_classes)
         )
-        next_split = row["split"] if split is None else ("val" if split == "val" else "train")
+        next_split = row["split"] if split is None else normalize_dataset_split(split)
         conn.execute(
             "UPDATE dataset_items SET annotations_json = ?, split = ? WHERE id = ?",
             (json.dumps(next_anns, ensure_ascii=False), next_split, item_id),
@@ -1062,9 +1065,12 @@ def delete_dataset_item(item_id: str, db_path: Optional[Path] = None) -> bool:
 
 def auto_split_dataset(
     dataset_id: str,
+    train_ratio: float = 0.7,
     val_ratio: float = 0.2,
+    test_ratio: float = 0.1,
     db_path: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
+    import math
     import random
 
     with db_session(db_path) as conn:
@@ -1076,17 +1082,42 @@ def auto_split_dataset(
             (dataset_id,),
         ).fetchall()
         ids = [r["id"] for r in rows]
-        if len(ids) == 0:
-            return {"train_count": 0, "val_count": 0}
-        val_n = int(round(len(ids) * max(0.0, min(0.8, float(val_ratio)))))
-        if len(ids) >= 2 and val_ratio > 0 and val_n == 0:
-            val_n = 1
+        n = len(ids)
+        if n == 0:
+            return {"train_count": 0, "val_count": 0, "test_count": 0}
+
+        weights = [max(0.0, float(train_ratio)), max(0.0, float(val_ratio)), max(0.0, float(test_ratio))]
+        total_w = sum(weights)
+        if total_w <= 0:
+            weights = [1.0, 0.0, 0.0]
+            total_w = 1.0
+
+        quotas = [n * (w / total_w) for w in weights]
+        counts = [int(math.floor(q)) for q in quotas]
+        remainder = n - sum(counts)
+        if remainder > 0:
+            # Largest remainder method, prioritizing positive weights that received 0 slots first
+            order = sorted(
+                range(3),
+                key=lambda i: (quotas[i] - counts[i], 1 if counts[i] == 0 and weights[i] > 0 else 0, -i),
+                reverse=True,
+            )
+            for idx in order[:remainder]:
+                counts[idx] += 1
+
         rng = random.Random(42)
         shuffled = list(ids)
         rng.shuffle(shuffled)
-        val_set = set(shuffled[:val_n])
+        train_n, val_n, _test_n = counts
+        train_set = set(shuffled[:train_n])
+        val_set = set(shuffled[train_n : train_n + val_n])
+
         for iid in ids:
-            sp = "val" if iid in val_set else "train"
+            sp = "train" if iid in train_set else "val" if iid in val_set else "test"
             conn.execute("UPDATE dataset_items SET split = ? WHERE id = ?", (sp, iid))
         conn.execute("UPDATE datasets SET updated_at = ? WHERE id = ?", (utc_now_iso(), dataset_id))
-        return {"train_count": len(ids) - len(val_set), "val_count": len(val_set)}
+        return {
+            "train_count": counts[0],
+            "val_count": counts[1],
+            "test_count": counts[2],
+        }

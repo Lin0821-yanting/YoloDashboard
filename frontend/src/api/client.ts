@@ -421,7 +421,7 @@ export const api = {
   uploadDatasetImages: async (
     datasetId: string,
     files: FileList | File[],
-    split: "auto" | "train" | "val" = "auto"
+    split: "auto" | "train" | "val" | "test" = "auto"
   ) => {
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append("files", f));
@@ -447,10 +447,7 @@ export const api = {
       interval_sec?: number;
       max_frames?: number;
       only_alerts?: boolean;
-      prelabel?: boolean;
-      model_name?: string;
-      conf?: number;
-      split?: "auto" | "train" | "val";
+      split?: "auto" | "train" | "val" | "test";
     }
   ) =>
     apiFetch<{ dataset: DatasetRecord; items: DatasetItemRecord[]; added: number }>(
@@ -460,7 +457,7 @@ export const api = {
   datasetItemImageUrl: (itemId: string) => `/api/dataset-items/${itemId}/image`,
   updateDatasetItemAnnotations: (
     itemId: string,
-    payload: { annotations?: DatasetBox[]; split?: "train" | "val" }
+    payload: { annotations?: DatasetBox[]; split?: "train" | "val" | "test" }
   ) =>
     apiFetch<{ item: DatasetItemRecord; dataset: DatasetRecord }>(
       `/api/dataset-items/${itemId}/annotations`,
@@ -470,28 +467,16 @@ export const api = {
     apiFetch<{ deleted: boolean; dataset: DatasetRecord }>(`/api/dataset-items/${itemId}`, {
       method: "DELETE",
     }),
-  autoSplitDataset: (datasetId: string, val_ratio = 0.2) =>
-    apiFetch<{ dataset: DatasetRecord; train_count: number; val_count: number }>(
-      `/api/datasets/${datasetId}/auto-split`,
-      { method: "POST", body: JSON.stringify({ val_ratio }) }
-    ),
-  prelabelDataset: (
+  autoSplitDataset: (
     datasetId: string,
-    payload: {
-      item_ids?: string[];
-      model_name: string;
-      conf: number;
-      imgsz?: number;
-      overwrite?: boolean;
-      add_missing_classes?: boolean;
-    }
+    payload: { train_ratio: number; val_ratio: number; test_ratio: number }
   ) =>
     apiFetch<{
       dataset: DatasetRecord;
-      processed: number;
-      boxes_added: number;
-      items: DatasetItemRecord[];
-    }>(`/api/datasets/${datasetId}/prelabel`, {
+      train_count: number;
+      val_count: number;
+      test_count: number;
+    }>(`/api/datasets/${datasetId}/auto-split`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

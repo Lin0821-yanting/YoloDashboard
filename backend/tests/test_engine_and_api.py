@@ -1281,12 +1281,8 @@ def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
     video_dir.mkdir()
     _make_sample_video(video_dir / "ds_clip.mp4", num_frames=10, fps=10.0)
 
-    def fake_infer(model_path, frame, conf=0.25, tracker="none", imgsz=640, session_key=None):
-        # Return two objects including an unseen class "bag" to test auto class discovery
-        return [
-            Detection(cls_id=0, cls_name="person", conf=0.91, bbox=(40.0, 20.0, 140.0, 200.0), track_id=None),
-            Detection(cls_id=24, cls_name="bag", conf=0.77, bbox=(160.0, 100.0, 220.0, 180.0), track_id=None),
-        ]
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
+        return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 20.0, 140.0, 200.0), track_id=1)]
 
     monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
     monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
@@ -1302,7 +1298,7 @@ def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
         assert client.post("/api/datasets", json={"name": "   ", "classes": ["person"]}).status_code == 422
         ds_res = client.post(
             "/api/datasets",
-            json={"name": "路口清潔標註集", "description": "test dataset", "classes": ["person", "waste"]},
+            json={"name": "路口清潔標註集", "description": "test dataset", "classes": ["person", "waste", "bag"]},
         )
         assert ds_res.status_code == 200
         ds_id = ds_res.json()["dataset"]["id"]
@@ -1350,43 +1346,55 @@ def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
         )
         assert imp_res.status_code == 200
         assert imp_res.json()["added"] == 3
-        assert imp_res.json()["items"][0]["source_info"].startswith("video:")
+        frame_items = imp_res.json()["items"]
+        assert frame_items[0]["source_info"].startswith("video:")
 
-        # 4. Save manual BBox annotation on first item
+        # 4. Save manual BBox annotations + resize update
         first_id = uploaded_items[0]["id"]
         put_res = client.put(
             f"/api/dataset-items/{first_id}/annotations",
             json={
                 "split": "train",
                 "annotations": [
-                    {"class_id": 1, "x_center": 0.5, "y_center": 0.6, "width": 0.25, "height": 0.3, "source": "manual"}
+                    {"id": "box_1", "class_id": 1, "x_center": 0.5, "y_center": 0.6, "width": 0.25, "height": 0.3, "source": "manual"},
+                    {"id": "box_2", "class_id": 2, "x_center": 0.2, "y_center": 0.3, "width": 0.15, "height": 0.2, "source": "manual"},
                 ],
             },
         )
         assert put_res.status_code == 200
-        assert put_res.json()["item"]["box_count"] == 1
+        assert put_res.json()["item"]["box_count"] == 2
         assert client.get(f"/api/dataset-items/{first_id}/image").status_code == 200
 
-        # 5. AI pre-label remaining unlabeled items (overwrite=False preserves first_id's manual box)
-        pre_res = client.post(
-            f"/api/datasets/{ds_id}/prelabel",
-            json={"model_name": "yolo11n.pt", "conf": 0.25, "overwrite": False, "add_missing_classes": True},
+        # Annotate another frame cleanly as class 0 ("person") and test resize update
+        frame0_id = frame_items[0]["id"]
+        resize_res = client.put(
+            f"/api/dataset-items/{frame0_id}/annotations",
+            json={
+                "split": "test",
+                "annotations": [
+                    {"id": "box_f0", "class_id": 0, "x_center": 0.45, "y_center": 0.5, "width": 0.4, "height": 0.5, "source": "manual"}
+                ],
+            },
         )
-        assert pre_res.status_code == 200
-        pre_data = pre_res.json()
-        assert pre_data["processed"] == 4
-        assert pre_data["boxes_added"] == 8
-        assert "bag" in pre_data["dataset"]["classes"]
-        # First item still keeps its manual box intact
-        items_after = client.get(f"/api/datasets/{ds_id}/items").json()["items"]
-        first_after = next(it for it in items_after if it["id"] == first_id)
-        assert first_after["annotations"][0]["source"] == "manual"
-        assert first_after["annotations"][0]["class_id"] == 1
+        assert resize_res.status_code == 200
+        assert resize_res.json()["item"]["split"] == "test"
 
-        # 6. Auto train/val split + class remap delete test
-        split_res = client.post(f"/api/datasets/{ds_id}/auto-split", json={"val_ratio": 0.2}).json()
-        assert split_res["train_count"] == 4
-        assert split_res["val_count"] == 1
+        # 5. Custom train/val/test split ratios (60 / 20 / 20 on 5 items -> 3 / 1 / 1)
+        bad_split = client.post(
+            f"/api/datasets/{ds_id}/auto-split",
+            json={"train_ratio": 0, "val_ratio": 0, "test_ratio": 0},
+        )
+        assert bad_split.status_code == 422
+
+        split_res = client.post(
+            f"/api/datasets/{ds_id}/auto-split",
+            json={"train_ratio": 60, "val_ratio": 20, "test_ratio": 20},
+        )
+        assert split_res.status_code == 200
+        split_data = split_res.json()
+        assert split_data["train_count"] == 3
+        assert split_data["val_count"] == 1
+        assert split_data["test_count"] == 1
 
         # Delete class index 1 ("waste"), remap 0->0, 2->1
         patch_res = client.patch(
@@ -1396,7 +1404,7 @@ def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
         assert patch_res.status_code == 200
         assert patch_res.json()["dataset"]["classes"] == ["person", "bag"]
 
-        # 7. Export standard YOLO ZIP and inspect contents
+        # 6. Export standard YOLO ZIP including train/val/test and inspect contents
         zip_res = client.get(f"/api/datasets/{ds_id}/export-yolo")
         assert zip_res.status_code == 200
         zf = zipfile.ZipFile(io.BytesIO(zip_res.content))
@@ -1406,17 +1414,19 @@ def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
         data_yaml = zf.read("data.yaml").decode("utf-8")
         assert "train: images/train" in data_yaml
         assert "val: images/val" in data_yaml
+        assert "test: images/test" in data_yaml
         assert "nc: 2" in data_yaml
         assert '"bag"' in data_yaml
         label_files = [n for n in names if n.startswith("labels/") and n.endswith(".txt")]
         assert len(label_files) == 5
+        assert any(n.startswith("labels/test/") for n in label_files)
         non_empty_labels = [zf.read(lf).decode("utf-8").strip() for lf in label_files if zf.read(lf).strip()]
-        assert len(non_empty_labels) == 4  # first_id's "waste" box was pruned when deleting class 1
+        assert len(non_empty_labels) == 2
         first_line_parts = non_empty_labels[0].splitlines()[0].split()
         assert len(first_line_parts) == 5
         assert int(first_line_parts[0]) in (0, 1)
 
-        # 8. Delete single item and full dataset disk cleanup
+        # 7. Delete single item and full dataset disk cleanup
         second_id = uploaded_items[1]["id"]
         second_img = Path(uploaded_items[1]["image_path"])
         assert second_img.exists()

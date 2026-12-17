@@ -42,7 +42,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(initRun);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(initRun);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(initVideo);
-  const [appVersion, setAppVersion] = useState("0.11.0");
+  const [appVersion, setAppVersion] = useState("0.11.1");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
 
@@ -146,7 +146,7 @@ export default function App() {
       id: "dataset",
       code: "05",
       label: "資料集標註",
-      hint: "畫框・AI 預標・YOLO 匯出",
+      hint: "畫框縮放・切分比例・匯出",
       icon: <Database className="h-4 w-4" />,
     },
   ];
@@ -510,8 +510,8 @@ export default function App() {
                 {
                   step: "05",
                   tabId: "dataset" as TabId,
-                  title: "資料集標註 · AI 預標與 YOLO 匯出",
-                  desc: "上傳圖片或從執行影片擷取影格，以 YOLO 模型自動預標註並拖拉調整 BBox、維護類別詞典，一鍵匯出 data.yaml 訓練包。",
+                  title: "資料集標註 · 放大畫框與 YOLO 匯出",
+                  desc: "上傳圖片或從執行影片擷取影格，支援放大標記區與四角/四邊微調框線、自訂 Train/Val/Test 比例，並匯出 data.yaml 訓練包。",
                   action: "前往資料集標註",
                 },
               ].map((card) => (

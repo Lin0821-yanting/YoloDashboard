@@ -8,6 +8,8 @@ import {
   Download,
   Film,
   ImagePlus,
+  Maximize2,
+  Minimize2,
   MousePointer,
   Plus,
   Scissors,
@@ -16,8 +18,9 @@ import {
   Tag,
   Trash2,
   Upload,
-  Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { api } from "../api/client";
 import { ViewfinderReticles } from "../components/ViewfinderReticles";
@@ -33,65 +36,24 @@ interface ClassStyle {
   hex: string;
   fillRgba: string;
   dotClass: string;
-  badgeClass: string;
 }
 
 const CLASS_PALETTE: ClassStyle[] = [
-  {
-    hex: "#2563eb",
-    fillRgba: "rgba(37, 99, 235, 0.16)",
-    dotClass: "bg-blue-600",
-    badgeClass: "border-blue-200 bg-blue-50 text-blue-800",
-  },
-  {
-    hex: "#e11d48",
-    fillRgba: "rgba(225, 29, 72, 0.16)",
-    dotClass: "bg-rose-600",
-    badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
-  },
-  {
-    hex: "#059669",
-    fillRgba: "rgba(5, 150, 105, 0.16)",
-    dotClass: "bg-emerald-600",
-    badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  },
-  {
-    hex: "#d97706",
-    fillRgba: "rgba(217, 119, 6, 0.16)",
-    dotClass: "bg-amber-600",
-    badgeClass: "border-amber-200 bg-amber-50 text-amber-800",
-  },
-  {
-    hex: "#7c3aed",
-    fillRgba: "rgba(124, 58, 237, 0.16)",
-    dotClass: "bg-violet-600",
-    badgeClass: "border-violet-200 bg-violet-50 text-violet-800",
-  },
-  {
-    hex: "#0891b2",
-    fillRgba: "rgba(8, 145, 178, 0.16)",
-    dotClass: "bg-cyan-600",
-    badgeClass: "border-cyan-200 bg-cyan-50 text-cyan-800",
-  },
-  {
-    hex: "#c026d3",
-    fillRgba: "rgba(192, 38, 211, 0.16)",
-    dotClass: "bg-fuchsia-600",
-    badgeClass: "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800",
-  },
-  {
-    hex: "#ea580c",
-    fillRgba: "rgba(234, 88, 12, 0.16)",
-    dotClass: "bg-orange-600",
-    badgeClass: "border-orange-200 bg-orange-50 text-orange-800",
-  },
+  { hex: "#2563eb", fillRgba: "rgba(37, 99, 235, 0.16)", dotClass: "bg-blue-600" },
+  { hex: "#e11d48", fillRgba: "rgba(225, 29, 72, 0.16)", dotClass: "bg-rose-600" },
+  { hex: "#059669", fillRgba: "rgba(5, 150, 105, 0.16)", dotClass: "bg-emerald-600" },
+  { hex: "#d97706", fillRgba: "rgba(217, 119, 6, 0.16)", dotClass: "bg-amber-600" },
+  { hex: "#7c3aed", fillRgba: "rgba(124, 58, 237, 0.16)", dotClass: "bg-violet-600" },
+  { hex: "#0891b2", fillRgba: "rgba(8, 145, 178, 0.16)", dotClass: "bg-cyan-600" },
+  { hex: "#c026d3", fillRgba: "rgba(192, 38, 211, 0.16)", dotClass: "bg-fuchsia-600" },
+  { hex: "#ea580c", fillRgba: "rgba(234, 88, 12, 0.16)", dotClass: "bg-orange-600" },
 ];
 
 function getClassStyle(classId: number): ClassStyle {
   return CLASS_PALETTE[Math.abs(classId) % CLASS_PALETTE.length];
 }
 
-type ResizeHandle = "nw" | "ne" | "sw" | "se";
+type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 type DragState =
   | { mode: "draw"; startX: number; startY: number; curX: number; curY: number }
@@ -119,21 +81,60 @@ const CLASS_PRESETS = [
   { label: "零售門店", classes: ["person", "shopping_cart", "handbag", "backpack"] },
 ];
 
+const SPLIT_PRESETS = [
+  { label: "70 / 20 / 10 (標準三切)", train: 70, val: 20, test: 10 },
+  { label: "80 / 20 / 0 (僅訓練/驗證)", train: 80, val: 20, test: 0 },
+  { label: "60 / 20 / 20 (均衡測試)", train: 60, val: 20, test: 20 },
+];
+
+const SPLIT_BADGE_CLASS: Record<"train" | "val" | "test", string> = {
+  train: "bg-slate-200/80 text-slate-700",
+  val: "bg-amber-100 text-amber-800",
+  test: "bg-emerald-100 text-emerald-800",
+};
+
+function computeSplitPreview(n: number, tr: number, va: number, te: number) {
+  if (n <= 0) return { train: 0, val: 0, test: 0 };
+  const weights = [Math.max(0, tr), Math.max(0, va), Math.max(0, te)];
+  const total = weights[0] + weights[1] + weights[2];
+  if (total <= 0) return { train: n, val: 0, test: 0 };
+  const quotas = weights.map((w) => n * (w / total));
+  const counts = quotas.map((q) => Math.floor(q));
+  const rem = n - (counts[0] + counts[1] + counts[2]);
+  if (rem > 0) {
+    const order = [0, 1, 2].sort((a, b) => {
+      const diffA = quotas[a] - counts[a];
+      const diffB = quotas[b] - counts[b];
+      if (diffB !== diffA) return diffB - diffA;
+      const needA = counts[a] === 0 && weights[a] > 0 ? 1 : 0;
+      const needB = counts[b] === 0 && weights[b] > 0 ? 1 : 0;
+      if (needB !== needA) return needB - needA;
+      return a - b;
+    });
+    for (let i = 0; i < rem; i++) counts[order[i]] += 1;
+  }
+  return { train: counts[0], val: counts[1], test: counts[2] };
+}
+
 export const DatasetStudio: React.FC = () => {
   const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string | null>(null);
   const [items, setItems] = useState<DatasetItemRecord[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
-  const [itemFilter, setItemFilter] = useState<"all" | "unlabeled" | "labeled" | "train" | "val">(
-    "all"
-  );
+  const [itemFilter, setItemFilter] = useState<
+    "all" | "unlabeled" | "labeled" | "train" | "val" | "test"
+  >("all");
   const [toolMode, setToolMode] = useState<"draw" | "select">("draw");
   const [activeClassId, setActiveClassId] = useState<number>(0);
   const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
   const [draftBoxes, setDraftBoxes] = useState<DatasetBox[]>([]);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [hoverNorm, setHoverNorm] = useState<{ x: number; y: number } | null>(null);
+
+  // Canvas expand & zoom controls
+  const [canvasExpanded, setCanvasExpanded] = useState<boolean>(false);
+  const [zoomScale, setZoomScale] = useState<number>(1);
 
   const [savingStatus, setSavingStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [statusBanner, setStatusBanner] = useState<string>("");
@@ -144,21 +145,17 @@ export const DatasetStudio: React.FC = () => {
   const [renamingIdx, setRenamingIdx] = useState<number | null>(null);
   const [renamingText, setRenamingText] = useState<string>("");
 
-  // AI Auto-Prelabel options
-  const [modelPresets, setModelPresets] = useState<{ name: string; label: string; task: string }[]>(
-    []
-  );
-  const [localModels, setLocalModels] = useState<{ name: string; path: string }[]>([]);
-  const [prelabelModel, setPrelabelModel] = useState<string>("yolo11n.pt");
-  const [prelabelConf, setPrelabelConf] = useState<number>(0.25);
-  const [prelabelAddClasses, setPrelabelAddClasses] = useState<boolean>(true);
-  const [busyPrelabel, setBusyPrelabel] = useState<boolean>(false);
-
   // Create dataset modal
   const [createOpen, setCreateOpen] = useState<boolean>(false);
   const [newDsName, setNewDsName] = useState<string>("");
   const [newDsDesc, setNewDsDesc] = useState<string>("");
   const [newDsClasses, setNewDsClasses] = useState<string>("person, waste, bag, bottle");
+
+  // Custom Train / Val / Test split modal
+  const [splitModalOpen, setSplitModalOpen] = useState<boolean>(false);
+  const [splitTrainRatio, setSplitTrainRatio] = useState<number>(70);
+  const [splitValRatio, setSplitValRatio] = useState<number>(20);
+  const [splitTestRatio, setSplitTestRatio] = useState<number>(10);
 
   // Video frame extractor modal
   const [frameModalOpen, setFrameModalOpen] = useState<boolean>(false);
@@ -169,13 +166,22 @@ export const DatasetStudio: React.FC = () => {
   const [frameIntervalSec, setFrameIntervalSec] = useState<number>(1.0);
   const [frameMaxCount, setFrameMaxCount] = useState<number>(15);
   const [frameOnlyAlerts, setFrameOnlyAlerts] = useState<boolean>(false);
-  const [frameAutoPrelabel, setFrameAutoPrelabel] = useState<boolean>(true);
   const [busyImportFrames, setBusyImportFrames] = useState<boolean>(false);
 
-  // Canvas ResizeObserver dimensions
+  // Canvas refs & ResizeObserver dimensions
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  const draftBoxesRef = useRef<DatasetBox[]>([]);
   const [stageBounds, setStageBounds] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
+
+  useEffect(() => {
+    dragStateRef.current = dragState;
+  }, [dragState]);
+
+  useEffect(() => {
+    draftBoxesRef.current = draftBoxes;
+  }, [draftBoxes]);
 
   const currentDataset = useMemo(
     () => datasets.find((d) => d.id === selectedDatasetId) || null,
@@ -188,6 +194,7 @@ export const DatasetStudio: React.FC = () => {
       if (itemFilter === "labeled") return it.box_count > 0;
       if (itemFilter === "train") return it.split === "train";
       if (itemFilter === "val") return it.split === "val";
+      if (itemFilter === "test") return it.split === "test";
       return true;
     });
   }, [items, itemFilter]);
@@ -224,13 +231,6 @@ export const DatasetStudio: React.FC = () => {
 
   useEffect(() => {
     refreshDatasets().catch((e) => setErrorBanner(e instanceof Error ? e.message : String(e)));
-    api
-      .getProjectModels()
-      .then((res) => {
-        setModelPresets((res.preset_models || []).filter((m) => m.task === "detect"));
-        setLocalModels(res.local_models || []);
-      })
-      .catch(() => {});
   }, [refreshDatasets]);
 
   useEffect(() => {
@@ -244,12 +244,20 @@ export const DatasetStudio: React.FC = () => {
     );
   }, [selectedDatasetId, loadDatasetItems]);
 
-  // Sync draftBoxes cleanly when switching active image
+  // Reset selection & zoom ONLY when switching to a different image (NOT after saving edits on the same image!)
   useEffect(() => {
     setDragState(null);
     setSelectedBoxId(null);
+    setZoomScale(1);
     setDraftBoxes(currentItem ? currentItem.annotations : []);
-  }, [currentItem?.id, currentItem?.annotations]);
+  }, [currentItem?.id]);
+
+  // Keep draftBoxes synced with server copy only while idle (never overwrite active drag or clear selectedBoxId)
+  useEffect(() => {
+    if (!dragStateRef.current && currentItem) {
+      setDraftBoxes(currentItem.annotations);
+    }
+  }, [currentItem?.annotations]);
 
   useEffect(() => {
     if (!currentDataset) return;
@@ -271,7 +279,7 @@ export const DatasetStudio: React.FC = () => {
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [currentItem?.id]);
+  }, [currentItem?.id, canvasExpanded]);
 
   const fittedSize = useMemo(() => {
     const iw = currentItem?.width || 640;
@@ -285,8 +293,16 @@ export const DatasetStudio: React.FC = () => {
     };
   }, [currentItem?.width, currentItem?.height, stageBounds]);
 
+  const displaySize = useMemo(
+    () => ({
+      w: Math.max(100, Math.round(fittedSize.w * zoomScale)),
+      h: Math.max(80, Math.round(fittedSize.h * zoomScale)),
+    }),
+    [fittedSize, zoomScale]
+  );
+
   const persistItemChanges = useCallback(
-    async (itemId: string, nextBoxes: DatasetBox[], nextSplit?: "train" | "val") => {
+    async (itemId: string, nextBoxes: DatasetBox[], nextSplit?: "train" | "val" | "test") => {
       setSavingStatus("saving");
       setErrorBanner("");
       try {
@@ -318,12 +334,13 @@ export const DatasetStudio: React.FC = () => {
   const handleDeleteBox = useCallback(
     (boxId: string) => {
       if (!currentItem) return;
-      const next = draftBoxes.filter((b) => b.id !== boxId);
+      const next = draftBoxesRef.current.filter((b) => b.id !== boxId);
+      draftBoxesRef.current = next;
       setDraftBoxes(next);
       if (selectedBoxId === boxId) setSelectedBoxId(null);
       persistItemChanges(currentItem.id, next);
     },
-    [currentItem, draftBoxes, selectedBoxId, persistItemChanges]
+    [currentItem, selectedBoxId, persistItemChanges]
   );
 
   const handleCopyPreviousBoxes = useCallback(() => {
@@ -338,8 +355,8 @@ export const DatasetStudio: React.FC = () => {
       ...b,
       id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
       source: "manual",
-      conf: null,
     }));
+    draftBoxesRef.current = cloned;
     setDraftBoxes(cloned);
     setSelectedBoxId(cloned[0]?.id || null);
     setStatusBanner(`已從「${prevItem.filename}」複製 ${cloned.length} 個標註框`);
@@ -349,7 +366,7 @@ export const DatasetStudio: React.FC = () => {
   // Keyboard shortcuts for high-speed labeling
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (createOpen || frameModalOpen) return;
+      if (createOpen || frameModalOpen || splitModalOpen) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -376,6 +393,9 @@ export const DatasetStudio: React.FC = () => {
         setToolMode("draw");
       } else if (e.key.toLowerCase() === "v") {
         setToolMode("select");
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setCanvasExpanded((prev) => !prev);
       } else if (/^[1-9]$/.test(e.key) && currentDataset) {
         const idx = Number(e.key) - 1;
         if (idx < currentDataset.classes.length) {
@@ -388,6 +408,7 @@ export const DatasetStudio: React.FC = () => {
   }, [
     createOpen,
     frameModalOpen,
+    splitModalOpen,
     navigateItem,
     selectedBoxId,
     handleDeleteBox,
@@ -395,40 +416,149 @@ export const DatasetStudio: React.FC = () => {
     currentDataset,
   ]);
 
-  const toNormCoords = (clientX: number, clientY: number) => {
+  const toNormCoords = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
     if (!svg) return { x: 0.5, y: 0.5 };
     const rect = svg.getBoundingClientRect();
     const x = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     const y = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
     return { x, y };
-  };
+  }, []);
+
+  // Reliable window-level pointer tracking during active draw/move/resize
+  useEffect(() => {
+    if (!dragState) return;
+
+    const onWindowMove = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      const { x, y } = toNormCoords(e.clientX, e.clientY);
+      setHoverNorm({ x, y });
+
+      if (ds.mode === "draw") {
+        const nextDs: DragState = { ...ds, curX: x, curY: y };
+        dragStateRef.current = nextDs;
+        setDragState(nextDs);
+        return;
+      }
+
+      if (ds.mode === "move") {
+        const dx = x - ds.startX;
+        const dy = y - ds.startY;
+        const halfW = ds.initBox.width / 2;
+        const halfH = ds.initBox.height / 2;
+        const nextXc = Math.max(halfW, Math.min(1 - halfW, ds.initBox.x_center + dx));
+        const nextYc = Math.max(halfH, Math.min(1 - halfH, ds.initBox.y_center + dy));
+        const nextBoxes = draftBoxesRef.current.map((b) =>
+          b.id === ds.boxId ? { ...b, x_center: nextXc, y_center: nextYc } : b
+        );
+        draftBoxesRef.current = nextBoxes;
+        setDraftBoxes(nextBoxes);
+        return;
+      }
+
+      if (ds.mode === "resize") {
+        const minSz = 0.01;
+        let x1 = ds.initX1;
+        let y1 = ds.initY1;
+        let x2 = ds.initX2;
+        let y2 = ds.initY2;
+        if (ds.handle.includes("w")) x1 = Math.min(x2 - minSz, x);
+        if (ds.handle.includes("e")) x2 = Math.max(x1 + minSz, x);
+        if (ds.handle.includes("n")) y1 = Math.min(y2 - minSz, y);
+        if (ds.handle.includes("s")) y2 = Math.max(y1 + minSz, y);
+        x1 = Math.max(0, x1);
+        y1 = Math.max(0, y1);
+        x2 = Math.min(1, x2);
+        y2 = Math.min(1, y2);
+        const nextXc = (x1 + x2) / 2;
+        const nextYc = (y1 + y2) / 2;
+        const nextW = x2 - x1;
+        const nextH = y2 - y1;
+        const nextBoxes = draftBoxesRef.current.map((b) =>
+          b.id === ds.boxId
+            ? { ...b, x_center: nextXc, y_center: nextYc, width: nextW, height: nextH }
+            : b
+        );
+        draftBoxesRef.current = nextBoxes;
+        setDraftBoxes(nextBoxes);
+      }
+    };
+
+    const onWindowUp = () => {
+      const ds = dragStateRef.current;
+      dragStateRef.current = null;
+      setDragState(null);
+      if (!ds || !currentItem) return;
+
+      if (ds.mode === "draw") {
+        const x1 = Math.min(ds.startX, ds.curX);
+        const x2 = Math.max(ds.startX, ds.curX);
+        const y1 = Math.min(ds.startY, ds.curY);
+        const y2 = Math.max(ds.startY, ds.curY);
+        const w = x2 - x1;
+        const h = y2 - y1;
+        if (w >= 0.008 && h >= 0.008) {
+          const newBox: DatasetBox = {
+            id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            class_id: activeClassId,
+            x_center: Number(((x1 + x2) / 2).toFixed(6)),
+            y_center: Number(((y1 + y2) / 2).toFixed(6)),
+            width: Number(w.toFixed(6)),
+            height: Number(h.toFixed(6)),
+            source: "manual",
+          };
+          const next = [...draftBoxesRef.current, newBox];
+          draftBoxesRef.current = next;
+          setDraftBoxes(next);
+          setSelectedBoxId(newBox.id);
+          persistItemChanges(currentItem.id, next);
+        }
+        return;
+      }
+
+      persistItemChanges(currentItem.id, draftBoxesRef.current);
+    };
+
+    window.addEventListener("pointermove", onWindowMove);
+    window.addEventListener("pointerup", onWindowUp);
+    window.addEventListener("pointercancel", onWindowUp);
+    return () => {
+      window.removeEventListener("pointermove", onWindowMove);
+      window.removeEventListener("pointerup", onWindowUp);
+      window.removeEventListener("pointercancel", onWindowUp);
+    };
+  }, [Boolean(dragState), toNormCoords, currentItem, activeClassId, persistItemChanges]);
 
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!currentItem || e.button !== 0) return;
+    e.preventDefault();
     const { x, y } = toNormCoords(e.clientX, e.clientY);
     if (toolMode === "select") {
       setSelectedBoxId(null);
       return;
     }
-    e.currentTarget.setPointerCapture(e.pointerId);
     setSelectedBoxId(null);
-    setDragState({ mode: "draw", startX: x, startY: y, curX: x, curY: y });
+    const nextDs: DragState = { mode: "draw", startX: x, startY: y, curX: x, curY: y };
+    dragStateRef.current = nextDs;
+    setDragState(nextDs);
   };
 
   const handleBoxPointerDown = (e: React.PointerEvent<SVGRectElement>, box: DatasetBox) => {
     e.stopPropagation();
-    if (e.button !== 0 || !svgRef.current) return;
-    svgRef.current.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    if (e.button !== 0) return;
     const { x, y } = toNormCoords(e.clientX, e.clientY);
     setSelectedBoxId(box.id);
-    setDragState({
+    const nextDs: DragState = {
       mode: "move",
       boxId: box.id,
       startX: x,
       startY: y,
       initBox: { ...box },
-    });
+    };
+    dragStateRef.current = nextDs;
+    setDragState(nextDs);
   };
 
   const handleHandlePointerDown = (
@@ -437,10 +567,10 @@ export const DatasetStudio: React.FC = () => {
     handle: ResizeHandle
   ) => {
     e.stopPropagation();
-    if (e.button !== 0 || !svgRef.current) return;
-    svgRef.current.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    if (e.button !== 0) return;
     setSelectedBoxId(box.id);
-    setDragState({
+    const nextDs: DragState = {
       mode: "resize",
       boxId: box.id,
       handle,
@@ -448,100 +578,9 @@ export const DatasetStudio: React.FC = () => {
       initY1: box.y_center - box.height / 2,
       initX2: box.x_center + box.width / 2,
       initY2: box.y_center + box.height / 2,
-    });
-  };
-
-  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const { x, y } = toNormCoords(e.clientX, e.clientY);
-    setHoverNorm({ x, y });
-    if (!dragState) return;
-
-    if (dragState.mode === "draw") {
-      setDragState({ ...dragState, curX: x, curY: y });
-      return;
-    }
-
-    if (dragState.mode === "move") {
-      const dx = x - dragState.startX;
-      const dy = y - dragState.startY;
-      const halfW = dragState.initBox.width / 2;
-      const halfH = dragState.initBox.height / 2;
-      const nextXc = Math.max(halfW, Math.min(1 - halfW, dragState.initBox.x_center + dx));
-      const nextYc = Math.max(halfH, Math.min(1 - halfH, dragState.initBox.y_center + dy));
-      setDraftBoxes((prev) =>
-        prev.map((b) =>
-          b.id === dragState.boxId ? { ...b, x_center: nextXc, y_center: nextYc } : b
-        )
-      );
-      return;
-    }
-
-    if (dragState.mode === "resize") {
-      const minSz = 0.012;
-      let x1 = dragState.initX1;
-      let y1 = dragState.initY1;
-      let x2 = dragState.initX2;
-      let y2 = dragState.initY2;
-      if (dragState.handle.includes("w")) x1 = Math.min(x2 - minSz, x);
-      if (dragState.handle.includes("e")) x2 = Math.max(x1 + minSz, x);
-      if (dragState.handle.includes("n")) y1 = Math.min(y2 - minSz, y);
-      if (dragState.handle.includes("s")) y2 = Math.max(y1 + minSz, y);
-      x1 = Math.max(0, x1);
-      y1 = Math.max(0, y1);
-      x2 = Math.min(1, x2);
-      y2 = Math.min(1, y2);
-      const nextXc = (x1 + x2) / 2;
-      const nextYc = (y1 + y2) / 2;
-      const nextW = x2 - x1;
-      const nextH = y2 - y1;
-      setDraftBoxes((prev) =>
-        prev.map((b) =>
-          b.id === dragState.boxId
-            ? { ...b, x_center: nextXc, y_center: nextYc, width: nextW, height: nextH }
-            : b
-        )
-      );
-    }
-  };
-
-  const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragState || !currentItem) {
-      setDragState(null);
-      return;
-    }
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-
-    if (dragState.mode === "draw") {
-      const x1 = Math.min(dragState.startX, dragState.curX);
-      const x2 = Math.max(dragState.startX, dragState.curX);
-      const y1 = Math.min(dragState.startY, dragState.curY);
-      const y2 = Math.max(dragState.startY, dragState.curY);
-      const w = x2 - x1;
-      const h = y2 - y1;
-      setDragState(null);
-      if (w >= 0.01 && h >= 0.01) {
-        const newBox: DatasetBox = {
-          id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          class_id: activeClassId,
-          x_center: Number(((x1 + x2) / 2).toFixed(6)),
-          y_center: Number(((y1 + y2) / 2).toFixed(6)),
-          width: Number(w.toFixed(6)),
-          height: Number(h.toFixed(6)),
-          source: "manual",
-          conf: null,
-        };
-        const next = [...draftBoxes, newBox];
-        setDraftBoxes(next);
-        setSelectedBoxId(newBox.id);
-        persistItemChanges(currentItem.id, next);
-      }
-      return;
-    }
-
-    setDragState(null);
-    persistItemChanges(currentItem.id, draftBoxes);
+    };
+    dragStateRef.current = nextDs;
+    setDragState(nextDs);
   };
 
   const handleCreateDataset = async (e: React.FormEvent) => {
@@ -625,9 +664,6 @@ export const DatasetStudio: React.FC = () => {
         interval_sec: frameIntervalSec,
         max_frames: frameMaxCount,
         only_alerts: frameOnlyAlerts,
-        prelabel: frameAutoPrelabel,
-        model_name: prelabelModel,
-        conf: prelabelConf,
       });
       setFrameModalOpen(false);
       await loadDatasetItems(currentDataset.id);
@@ -640,37 +676,12 @@ export const DatasetStudio: React.FC = () => {
     }
   };
 
-  const handleRunPrelabel = async (scope: "current" | "unlabeled") => {
-    if (!currentDataset) return;
-    if (scope === "current" && !currentItem) return;
-    setBusyPrelabel(true);
-    setErrorBanner("");
-    try {
-      const res = await api.prelabelDataset(currentDataset.id, {
-        item_ids: scope === "current" && currentItem ? [currentItem.id] : undefined,
-        model_name: prelabelModel,
-        conf: prelabelConf,
-        overwrite: scope === "current",
-        add_missing_classes: prelabelAddClasses,
-      });
-      await loadDatasetItems(currentDataset.id);
-      setStatusBanner(
-        `AI 預標註完成：處理 ${res.processed} 張影像，產生 ${res.boxes_added} 個偵測框`
-      );
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyPrelabel(false);
-    }
-  };
-
   const handleAddClass = async () => {
     if (!currentDataset) return;
     const trimmed = newClassInput.trim();
     if (!trimmed) return;
     if (currentDataset.classes.includes(trimmed)) {
-      const idx = currentDataset.classes.indexOf(trimmed);
-      setActiveClassId(idx);
+      setActiveClassId(currentDataset.classes.indexOf(trimmed));
       setNewClassInput("");
       return;
     }
@@ -719,22 +730,46 @@ export const DatasetStudio: React.FC = () => {
       setDatasets((prev) => prev.map((d) => (d.id === res.dataset.id ? res.dataset : d)));
       if (activeClassId >= nextClasses.length) setActiveClassId(0);
       await loadDatasetItems(currentDataset.id);
-      setStatusBanner(`已移除類別並同步重映射其餘標註框`);
+      setStatusBanner("已移除類別並同步重映射其餘標註框");
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleAutoSplit = async () => {
+  const handleApplyCustomSplit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!currentDataset) return;
+    const sum = splitTrainRatio + splitValRatio + splitTestRatio;
+    if (sum <= 0) {
+      setErrorBanner("Train / Val / Test 比例總和必須大於 0");
+      return;
+    }
+    setErrorBanner("");
     try {
-      const res = await api.autoSplitDataset(currentDataset.id, 0.2);
+      const res = await api.autoSplitDataset(currentDataset.id, {
+        train_ratio: splitTrainRatio,
+        val_ratio: splitValRatio,
+        test_ratio: splitTestRatio,
+      });
+      setSplitModalOpen(false);
       await loadDatasetItems(currentDataset.id);
-      setStatusBanner(`已依 80/20 重新分配：Train ${res.train_count} 張 / Val ${res.val_count} 張`);
+      setStatusBanner(
+        `已完成自訂比例分配：Train ${res.train_count} 張 / Val ${res.val_count} 張 / Test ${res.test_count} 張`
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const splitPreview = useMemo(
+    () => computeSplitPreview(items.length, splitTrainRatio, splitValRatio, splitTestRatio),
+    [items.length, splitTrainRatio, splitValRatio, splitTestRatio]
+  );
+
+  const selectedBox = useMemo(
+    () => draftBoxes.find((b) => b.id === selectedBoxId) || null,
+    [draftBoxes, selectedBoxId]
+  );
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-hidden px-4 py-3.5" translate="no">
@@ -782,74 +817,24 @@ export const DatasetStudio: React.FC = () => {
           )}
         </div>
 
-        {/* Telemetry + AI Prelabel + Export */}
+        {/* Telemetry + Custom Split + Export */}
         {currentDataset && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-zinc-700">
               已標 {currentDataset.labeled_count}/{currentDataset.item_count} · 總框{" "}
               {currentDataset.box_count} · T{currentDataset.train_count}/V{currentDataset.val_count}
+              /Te{currentDataset.test_count}
             </span>
-
-            {/* AI Pre-label Model Selector */}
-            <div className="flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/70 px-2 py-1">
-              <Wand2 className="h-3.5 w-3.5 text-indigo-600" />
-              <select
-                value={prelabelModel}
-                onChange={(e) => setPrelabelModel(e.target.value)}
-                className="bg-transparent text-[11px] font-semibold text-indigo-900 outline-none"
-                title="選擇 AI 預標註 YOLO 模型"
-              >
-                {modelPresets.length === 0 && <option value="yolo11n.pt">yolo11n.pt</option>}
-                {modelPresets.map((m) => (
-                  <option key={m.name} value={m.name}>
-                    {m.name}
-                  </option>
-                ))}
-                {localModels.map((m) => (
-                  <option key={m.path} value={m.path}>
-                    本地: {m.name}
-                  </option>
-                ))}
-              </select>
-              <span className="text-[10px] text-indigo-500">conf</span>
-              <input
-                type="number"
-                min={0.05}
-                max={0.95}
-                step={0.05}
-                value={prelabelConf}
-                onChange={(e) => setPrelabelConf(Number(e.target.value) || 0.25)}
-                className="w-11 rounded bg-white px-1 py-0.5 text-center font-mono text-[10px] font-semibold text-indigo-900"
-              />
-              <button
-                type="button"
-                disabled={busyPrelabel || !currentItem}
-                onClick={() => handleRunPrelabel("current")}
-                className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10px] font-bold text-white transition hover:bg-indigo-700 disabled:opacity-40"
-                title="使用 YOLO 自動標記當前圖片（覆蓋目前這張框）"
-              >
-                {busyPrelabel ? "推論中..." : "預標目前這張"}
-              </button>
-              <button
-                type="button"
-                disabled={busyPrelabel || items.length === 0}
-                onClick={() => handleRunPrelabel("unlabeled")}
-                className="rounded-full border border-indigo-300 bg-white px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-40"
-                title="只為尚未標註框的圖片自動產生 YOLO 初始標註"
-              >
-                批次預標未標圖片
-              </button>
-            </div>
 
             <button
               type="button"
-              onClick={handleAutoSplit}
+              onClick={() => setSplitModalOpen(true)}
               disabled={items.length === 0}
-              title="依 80% Train / 20% Val 自動分配資料集切分"
-              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-40"
+              title="自訂 Train / Val / Test 資料集比例並重新分配"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-40"
             >
               <Scissors className="h-3.5 w-3.5 text-amber-600" />
-              <span>80/20 切分</span>
+              <span>自訂切分 Train / Val / Test</span>
             </button>
 
             <a
@@ -888,7 +873,7 @@ export const DatasetStudio: React.FC = () => {
         </div>
       )}
 
-      {/* Main 3-Column Studio Body */}
+      {/* Main Studio Body */}
       {!currentDataset ? (
         <div className="studio-panel flex flex-1 flex-col items-center justify-center p-8 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-amber-200">
@@ -898,7 +883,7 @@ export const DatasetStudio: React.FC = () => {
             建立您的第一個 YOLO 訓練資料集
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
-            可上傳現場照片或直接從既有監視器執行批次擷取影格，使用模型一鍵預標註後人工拖拉微調框線，最後匯出標準{" "}
+            可上傳現場照片或直接從既有監視器執行批次擷取影格，自由框選與拉動四角/四邊調整 BBox、自訂 Train / Val / Test 比例，並匯出標準{" "}
             <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px]">
               data.yaml + images/ + labels/
             </code>{" "}
@@ -915,130 +900,133 @@ export const DatasetStudio: React.FC = () => {
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-          {/* Left Column (3 cols): Import + Image Queue */}
-          <div className="studio-panel flex min-h-0 flex-col overflow-hidden p-3 lg:col-span-3">
-            <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 pb-2.5">
-              <label className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-2 text-[11px] font-bold text-white transition hover:bg-blue-700">
-                <Upload className="h-3.5 w-3.5" />
-                <span>上傳多張圖片</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    handleUploadImages(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={openFrameExtractor}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-[11px] font-bold text-zinc-800 transition hover:bg-zinc-50"
-              >
-                <Film className="h-3.5 w-3.5 text-indigo-600" />
-                <span>從影片擷取影格</span>
-              </button>
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="my-2 flex flex-wrap gap-1">
-              {(
-                [
-                  ["all", `全部 (${items.length})`],
-                  ["unlabeled", `未標 (${items.filter((i) => i.box_count === 0).length})`],
-                  ["labeled", `已標 (${items.filter((i) => i.box_count > 0).length})`],
-                  ["train", "Train"],
-                  ["val", "Val"],
-                ] as const
-              ).map(([fid, label]) => (
+          {/* Left Column (3 cols, hidden in expanded mode): Import + Image Queue */}
+          {!canvasExpanded && (
+            <div className="studio-panel flex min-h-0 flex-col overflow-hidden p-3 lg:col-span-3">
+              <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 pb-2.5">
+                <label className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-2 text-[11px] font-bold text-white transition hover:bg-blue-700">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>上傳多張圖片</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      handleUploadImages(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
                 <button
-                  key={fid}
                   type="button"
-                  onClick={() => setItemFilter(fid)}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                    itemFilter === fid
-                      ? "bg-zinc-900 text-white"
-                      : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
-                  }`}
+                  onClick={openFrameExtractor}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-[11px] font-bold text-zinc-800 transition hover:bg-zinc-50"
                 >
-                  {label}
+                  <Film className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>從影片擷取影格</span>
                 </button>
-              ))}
-            </div>
+              </div>
 
-            {/* Item Thumbnail List */}
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-              {filteredItems.length === 0 && (
-                <div className="py-10 text-center text-xs text-zinc-400">
-                  <ImagePlus className="mx-auto mb-2 h-6 w-6 opacity-50" />
-                  <p>尚無符合條件的圖片，請先上傳圖片或從影片擷取影格。</p>
-                </div>
-              )}
-              {filteredItems.map((it) => {
-                const active = it.id === selectedItemId;
-                return (
-                  <div
-                    key={it.id}
-                    onClick={() => setSelectedItemId(it.id)}
-                    className={`group flex cursor-pointer items-center gap-2 rounded-xl border p-1.5 text-xs transition ${
-                      active
-                        ? "border-blue-500 bg-blue-50/70 shadow-sm"
-                        : "border-zinc-200/80 bg-zinc-50/50 hover:border-zinc-300 hover:bg-white"
+              {/* Filter Tabs */}
+              <div className="my-2 flex flex-wrap gap-1">
+                {(
+                  [
+                    ["all", `全部 (${items.length})`],
+                    ["unlabeled", `未標 (${items.filter((i) => i.box_count === 0).length})`],
+                    ["labeled", `已標 (${items.filter((i) => i.box_count > 0).length})`],
+                    ["train", "Train"],
+                    ["val", "Val"],
+                    ["test", "Test"],
+                  ] as const
+                ).map(([fid, label]) => (
+                  <button
+                    key={fid}
+                    type="button"
+                    onClick={() => setItemFilter(fid)}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                      itemFilter === fid
+                        ? "bg-zinc-900 text-white"
+                        : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
                     }`}
                   >
-                    <div className="h-11 w-14 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17]">
-                      <img
-                        src={api.datasetItemImageUrl(it.id)}
-                        alt={it.filename}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[11px] font-semibold text-zinc-900">
-                        {it.filename}
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                        <span
-                          className={`rounded px-1.5 py-0.2 font-mono font-bold uppercase ${
-                            it.split === "val"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-slate-200/80 text-slate-700"
-                          }`}
-                        >
-                          {it.split}
-                        </span>
-                        <span
-                          className={`font-mono font-semibold ${
-                            it.box_count > 0 ? "text-emerald-700" : "text-zinc-400"
-                          }`}
-                        >
-                          {it.box_count > 0 ? `${it.box_count} 框` : "未標註"}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async (e) => {
-                        e.stopPropagation();
-                        await api.deleteDatasetItem(it.id);
-                        await loadDatasetItems(currentDataset.id);
-                      }}
-                      title="移除此圖片"
-                      className="rounded p-1 text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                    {label}
+                  </button>
+                ))}
+              </div>
 
-          {/* Center Column (6 cols): Interactive BBox Canvas */}
-          <div className="studio-panel flex min-h-0 flex-col overflow-hidden p-3 lg:col-span-6">
+              {/* Item Thumbnail List */}
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+                {filteredItems.length === 0 && (
+                  <div className="py-10 text-center text-xs text-zinc-400">
+                    <ImagePlus className="mx-auto mb-2 h-6 w-6 opacity-50" />
+                    <p>尚無符合條件的圖片，請先上傳圖片或從影片擷取影格。</p>
+                  </div>
+                )}
+                {filteredItems.map((it) => {
+                  const active = it.id === selectedItemId;
+                  return (
+                    <div
+                      key={it.id}
+                      onClick={() => setSelectedItemId(it.id)}
+                      className={`group flex cursor-pointer items-center gap-2 rounded-xl border p-1.5 text-xs transition ${
+                        active
+                          ? "border-blue-500 bg-blue-50/70 shadow-sm"
+                          : "border-zinc-200/80 bg-zinc-50/50 hover:border-zinc-300 hover:bg-white"
+                      }`}
+                    >
+                      <div className="h-11 w-14 shrink-0 overflow-hidden rounded-lg bg-[#0B0F17]">
+                        <img
+                          src={api.datasetItemImageUrl(it.id)}
+                          alt={it.filename}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-semibold text-zinc-900">
+                          {it.filename}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                          <span
+                            className={`rounded px-1.5 py-0.2 font-mono font-bold uppercase ${SPLIT_BADGE_CLASS[it.split]}`}
+                          >
+                            {it.split}
+                          </span>
+                          <span
+                            className={`font-mono font-semibold ${
+                              it.box_count > 0 ? "text-emerald-700" : "text-zinc-400"
+                            }`}
+                          >
+                            {it.box_count > 0 ? `${it.box_count} 框` : "未標註"}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await api.deleteDatasetItem(it.id);
+                          await loadDatasetItems(currentDataset.id);
+                        }}
+                        title="移除此圖片"
+                        className="rounded p-1 text-zinc-300 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Center Column (6 cols normally, full 12 cols when canvasExpanded): Interactive BBox Canvas */}
+          <div
+            className={`studio-panel flex min-h-0 flex-col overflow-hidden p-3 ${
+              canvasExpanded ? "lg:col-span-12" : "lg:col-span-6"
+            }`}
+          >
             {/* Canvas Top Controls */}
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1069,9 +1057,64 @@ export const DatasetStudio: React.FC = () => {
                   <span>調整 [V]</span>
                 </button>
 
+                {/* Zoom Controls */}
+                <div className="flex items-center rounded-full border border-zinc-200 bg-white p-0.5 text-[10px] font-bold text-zinc-700">
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                    disabled={!currentItem || zoomScale <= 0.5}
+                    className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
+                    title="縮小畫面"
+                  >
+                    <ZoomOut className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale(1)}
+                    disabled={!currentItem}
+                    className="px-1.5 font-mono text-[10px] hover:text-blue-600"
+                    title="重設為適應視窗大小 (100%)"
+                  >
+                    {Math.round(zoomScale * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomScale((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
+                    disabled={!currentItem || zoomScale >= 3.5}
+                    className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
+                    title="放大畫面細節"
+                  >
+                    <ZoomIn className="h-3 w-3" />
+                  </button>
+                </div>
+
+                {/* Expand Annotation Canvas Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setCanvasExpanded((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                    canvasExpanded
+                      ? "border-blue-500 bg-blue-600 text-white shadow-sm hover:bg-blue-700"
+                      : "border-blue-200 bg-blue-50/90 text-blue-700 hover:bg-blue-100"
+                  }`}
+                  title="切換放大標記工作區域 [F]"
+                >
+                  {canvasExpanded ? (
+                    <>
+                      <Minimize2 className="h-3 w-3" />
+                      <span>還原三欄 [F]</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3 w-3" />
+                      <span>放大標記區 [F]</span>
+                    </>
+                  )}
+                </button>
+
                 {currentItem && (
-                  <div className="ml-1 flex items-center rounded-full border border-zinc-200 bg-zinc-50 p-0.5 text-[10px] font-bold">
-                    {(["train", "val"] as const).map((sp) => (
+                  <div className="flex items-center rounded-full border border-zinc-200 bg-zinc-50 p-0.5 text-[10px] font-bold">
+                    {(["train", "val", "test"] as const).map((sp) => (
                       <button
                         key={sp}
                         type="button"
@@ -1080,6 +1123,8 @@ export const DatasetStudio: React.FC = () => {
                           currentItem.split === sp
                             ? sp === "val"
                               ? "bg-amber-500 text-white"
+                              : sp === "test"
+                              ? "bg-emerald-600 text-white"
                               : "bg-slate-900 text-white"
                             : "text-zinc-500 hover:text-zinc-800"
                         }`}
@@ -1108,10 +1153,22 @@ export const DatasetStudio: React.FC = () => {
                   <Copy className="h-3 w-3" />
                   <span>沿用前張框</span>
                 </button>
+                {selectedBox && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBox(selectedBox.id)}
+                    title="刪除目前選取框 [Delete]"
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>刪選取框</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     if (!currentItem || draftBoxes.length === 0) return;
+                    draftBoxesRef.current = [];
                     setDraftBoxes([]);
                     setSelectedBoxId(null);
                     persistItemChanges(currentItem.id, []);
@@ -1132,7 +1189,9 @@ export const DatasetStudio: React.FC = () => {
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </button>
                   <span className="font-mono text-[10px] text-zinc-500">
-                    {currentFilteredIdx >= 0 ? `${currentFilteredIdx + 1}/${filteredItems.length}` : "0/0"}
+                    {currentFilteredIdx >= 0
+                      ? `${currentFilteredIdx + 1}/${filteredItems.length}`
+                      : "0/0"}
                   </span>
                   <button
                     type="button"
@@ -1147,49 +1206,85 @@ export const DatasetStudio: React.FC = () => {
               </div>
             </div>
 
-            {/* Active Class Quick Strip */}
-            <div className="mb-2 flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[10px] font-bold text-zinc-400">目前畫筆類別：</span>
-              {currentDataset.classes.map((cname, cid) => {
-                const st = getClassStyle(cid);
-                const active = activeClassId === cid;
-                return (
-                  <button
-                    key={`${cid}-${cname}`}
-                    type="button"
-                    onClick={() => setActiveClassId(cid)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
-                      active
-                        ? "border-slate-900 bg-slate-900 text-white shadow-sm"
-                        : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                    }`}
-                    title={`快捷鍵 [${cid + 1}] 切換至此類別`}
+            {/* Active Class Quick Strip + Expanded Selected-Box Info */}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="mr-1 text-[10px] font-bold text-zinc-400">目前畫筆類別：</span>
+                {currentDataset.classes.map((cname, cid) => {
+                  const st = getClassStyle(cid);
+                  const active = activeClassId === cid;
+                  return (
+                    <button
+                      key={`${cid}-${cname}`}
+                      type="button"
+                      onClick={() => setActiveClassId(cid)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                        active
+                          ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                      }`}
+                      title={`快捷鍵 [${cid + 1}] 切換至此類別`}
+                    >
+                      <span className={`h-2 w-2 rounded-full ${st.dotClass}`} />
+                      <span className="font-mono opacity-60">{cid}:</span>
+                      <span>{cname}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {canvasExpanded && selectedBox && currentItem && (
+                <div className="flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50/70 px-2.5 py-0.5 text-[10px]">
+                  <span className="font-bold text-blue-800">選取框類別：</span>
+                  <select
+                    value={selectedBox.class_id}
+                    onChange={(e) => {
+                      const cid = Number(e.target.value);
+                      const next = draftBoxesRef.current.map((b) =>
+                        b.id === selectedBox.id ? { ...b, class_id: cid, source: "manual" as const } : b
+                      );
+                      draftBoxesRef.current = next;
+                      setDraftBoxes(next);
+                      persistItemChanges(currentItem.id, next);
+                    }}
+                    className="rounded border border-blue-200 bg-white px-1.5 py-0.5 font-semibold text-zinc-800"
                   >
-                    <span className={`h-2 w-2 rounded-full ${st.dotClass}`} />
-                    <span className="font-mono opacity-60">{cid}:</span>
-                    <span>{cname}</span>
-                  </button>
-                );
-              })}
+                    {currentDataset.classes.map((cname, cid) => (
+                      <option key={cid} value={cid}>
+                        {cid}: {cname}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            {/* Interactive Viewfinder Dark Stage */}
+            {/* Interactive Viewfinder Dark Stage (scrollable when zoomed > 100%) */}
             <div
               ref={stageContainerRef}
-              className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-slate-800/80 bg-[#0B0F17]"
+              onWheel={(e) => {
+                if (!e.ctrlKey || !currentItem) return;
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? 0.25 : -0.25;
+                setZoomScale((z) =>
+                  Math.max(0.5, Math.min(3.5, Number((z + delta).toFixed(2))))
+                );
+              }}
+              className="relative flex min-h-0 flex-1 overflow-auto rounded-2xl border border-slate-800/80 bg-[#0B0F17]"
             >
               <ViewfinderReticles
                 label={
                   currentItem
-                    ? `${currentItem.filename} (${currentItem.width}×${currentItem.height})`
+                    ? `${currentItem.filename} (${currentItem.width}×${currentItem.height}) · ${Math.round(
+                        zoomScale * 100
+                      )}%`
                     : "NO MEDIA"
                 }
               />
 
               {currentItem ? (
                 <div
-                  style={{ width: fittedSize.w, height: fittedSize.h }}
-                  className="relative select-none shadow-2xl"
+                  style={{ width: displaySize.w, height: displaySize.h }}
+                  className="relative m-auto shrink-0 select-none shadow-2xl"
                 >
                   <img
                     src={api.datasetItemImageUrl(currentItem.id)}
@@ -1199,12 +1294,17 @@ export const DatasetStudio: React.FC = () => {
                   />
                   <svg
                     ref={svgRef}
-                    width={fittedSize.w}
-                    height={fittedSize.h}
+                    width={displaySize.w}
+                    height={displaySize.h}
                     onPointerDown={handleSvgPointerDown}
-                    onPointerMove={handleSvgPointerMove}
-                    onPointerUp={handleSvgPointerUp}
-                    onPointerLeave={() => setHoverNorm(null)}
+                    onPointerMove={(e) => {
+                      if (!dragStateRef.current) {
+                        setHoverNorm(toNormCoords(e.clientX, e.clientY));
+                      }
+                    }}
+                    onPointerLeave={() => {
+                      if (!dragStateRef.current) setHoverNorm(null);
+                    }}
                     className={`absolute inset-0 h-full w-full touch-none ${
                       toolMode === "draw" ? "cursor-crosshair" : "cursor-default"
                     }`}
@@ -1213,19 +1313,19 @@ export const DatasetStudio: React.FC = () => {
                     {toolMode === "draw" && hoverNorm && !dragState && (
                       <g pointerEvents="none" opacity={0.45}>
                         <line
-                          x1={hoverNorm.x * fittedSize.w}
+                          x1={hoverNorm.x * displaySize.w}
                           y1={0}
-                          x2={hoverNorm.x * fittedSize.w}
-                          y2={fittedSize.h}
+                          x2={hoverNorm.x * displaySize.w}
+                          y2={displaySize.h}
                           stroke="#93c5fd"
                           strokeDasharray="4 4"
                           strokeWidth={1}
                         />
                         <line
                           x1={0}
-                          y1={hoverNorm.y * fittedSize.h}
-                          x2={fittedSize.w}
-                          y2={hoverNorm.y * fittedSize.h}
+                          y1={hoverNorm.y * displaySize.h}
+                          x2={displaySize.w}
+                          y2={hoverNorm.y * displaySize.h}
                           stroke="#93c5fd"
                           strokeDasharray="4 4"
                           strokeWidth={1}
@@ -1233,17 +1333,17 @@ export const DatasetStudio: React.FC = () => {
                       </g>
                     )}
 
-                    {/* Saved & active BBoxes */}
+                    {/* All BBoxes layer */}
                     {draftBoxes.map((box, idx) => {
                       const st = getClassStyle(box.class_id);
                       const isSel = box.id === selectedBoxId;
-                      const x = (box.x_center - box.width / 2) * fittedSize.w;
-                      const y = (box.y_center - box.height / 2) * fittedSize.h;
-                      const w = Math.max(4, box.width * fittedSize.w);
-                      const h = Math.max(4, box.height * fittedSize.h);
+                      const x = (box.x_center - box.width / 2) * displaySize.w;
+                      const y = (box.y_center - box.height / 2) * displaySize.h;
+                      const w = Math.max(4, box.width * displaySize.w);
+                      const h = Math.max(4, box.height * displaySize.h);
                       const labelText = `#${idx + 1} ${
                         currentDataset.classes[box.class_id] ?? box.class_id
-                      }${box.conf != null ? ` ${Math.round(box.conf * 100)}%` : ""}`;
+                      }`;
                       const labelY = y >= 20 ? y - 18 : y + 2;
 
                       return (
@@ -1263,7 +1363,7 @@ export const DatasetStudio: React.FC = () => {
                             <rect
                               x={x}
                               y={labelY}
-                              width={Math.min(fittedSize.w - x, labelText.length * 7.2 + 12)}
+                              width={Math.min(displaySize.w - x, labelText.length * 7.2 + 12)}
                               height={17}
                               rx={4}
                               fill={st.hex}
@@ -1279,46 +1379,77 @@ export const DatasetStudio: React.FC = () => {
                               {labelText}
                             </text>
                           </g>
-
-                          {/* Corner resize handles when selected */}
-                          {isSel &&
-                            (
-                              [
-                                ["nw", x, y],
-                                ["ne", x + w, y],
-                                ["sw", x, y + h],
-                                ["se", x + w, y + h],
-                              ] as [ResizeHandle, number, number][]
-                            ).map(([handle, hx, hy]) => (
-                              <rect
-                                key={handle}
-                                x={hx - 4}
-                                y={hy - 4}
-                                width={8}
-                                height={8}
-                                rx={1.5}
-                                fill="#ffffff"
-                                stroke={st.hex}
-                                strokeWidth={2}
-                                className={
-                                  handle === "nw" || handle === "se"
-                                    ? "cursor-nwse-resize"
-                                    : "cursor-nesw-resize"
-                                }
-                                onPointerDown={(e) => handleHandlePointerDown(e, box, handle)}
-                              />
-                            ))}
                         </g>
                       );
                     })}
 
+                    {/* Topmost 8-way resize handles for selected box (never occluded by other boxes) */}
+                    {selectedBox &&
+                      (() => {
+                        const st = getClassStyle(selectedBox.class_id);
+                        const x = (selectedBox.x_center - selectedBox.width / 2) * displaySize.w;
+                        const y = (selectedBox.y_center - selectedBox.height / 2) * displaySize.h;
+                        const w = Math.max(4, selectedBox.width * displaySize.w);
+                        const h = Math.max(4, selectedBox.height * displaySize.h);
+                        const handles: {
+                          handle: ResizeHandle;
+                          hx: number;
+                          hy: number;
+                          visW: number;
+                          visH: number;
+                          hitW: number;
+                          hitH: number;
+                          cursor: string;
+                        }[] = [
+                          { handle: "nw", hx: x, hy: y, visW: 10, visH: 10, hitW: 20, hitH: 20, cursor: "cursor-nwse-resize" },
+                          { handle: "ne", hx: x + w, hy: y, visW: 10, visH: 10, hitW: 20, hitH: 20, cursor: "cursor-nesw-resize" },
+                          { handle: "sw", hx: x, hy: y + h, visW: 10, visH: 10, hitW: 20, hitH: 20, cursor: "cursor-nesw-resize" },
+                          { handle: "se", hx: x + w, hy: y + h, visW: 10, visH: 10, hitW: 20, hitH: 20, cursor: "cursor-nwse-resize" },
+                          { handle: "n", hx: x + w / 2, hy: y, visW: 14, visH: 6, hitW: 24, hitH: 14, cursor: "cursor-ns-resize" },
+                          { handle: "s", hx: x + w / 2, hy: y + h, visW: 14, visH: 6, hitW: 24, hitH: 14, cursor: "cursor-ns-resize" },
+                          { handle: "w", hx: x, hy: y + h / 2, visW: 6, visH: 14, hitW: 14, hitH: 24, cursor: "cursor-ew-resize" },
+                          { handle: "e", hx: x + w, hy: y + h / 2, visW: 6, visH: 14, hitW: 14, hitH: 24, cursor: "cursor-ew-resize" },
+                        ];
+                        return (
+                          <g>
+                            {handles.map((hd) => (
+                              <g key={hd.handle}>
+                                <rect
+                                  x={hd.hx - hd.visW / 2}
+                                  y={hd.hy - hd.visH / 2}
+                                  width={hd.visW}
+                                  height={hd.visH}
+                                  rx={2}
+                                  fill="#ffffff"
+                                  stroke={st.hex}
+                                  strokeWidth={2}
+                                  pointerEvents="none"
+                                />
+                                {/* Generous transparent hit target */}
+                                <rect
+                                  x={hd.hx - hd.hitW / 2}
+                                  y={hd.hy - hd.hitH / 2}
+                                  width={hd.hitW}
+                                  height={hd.hitH}
+                                  fill="transparent"
+                                  className={hd.cursor}
+                                  onPointerDown={(e) =>
+                                    handleHandlePointerDown(e, selectedBox, hd.handle)
+                                  }
+                                />
+                              </g>
+                            ))}
+                          </g>
+                        );
+                      })()}
+
                     {/* Rubber-band preview while drawing */}
                     {dragState?.mode === "draw" && (
                       <rect
-                        x={Math.min(dragState.startX, dragState.curX) * fittedSize.w}
-                        y={Math.min(dragState.startY, dragState.curY) * fittedSize.h}
-                        width={Math.abs(dragState.curX - dragState.startX) * fittedSize.w}
-                        height={Math.abs(dragState.curY - dragState.startY) * fittedSize.h}
+                        x={Math.min(dragState.startX, dragState.curX) * displaySize.w}
+                        y={Math.min(dragState.startY, dragState.curY) * displaySize.h}
+                        width={Math.abs(dragState.curX - dragState.startX) * displaySize.w}
+                        height={Math.abs(dragState.curY - dragState.startY) * displaySize.h}
                         fill={getClassStyle(activeClassId).fillRgba}
                         stroke={getClassStyle(activeClassId).hex}
                         strokeWidth={2}
@@ -1329,203 +1460,197 @@ export const DatasetStudio: React.FC = () => {
                   </svg>
                 </div>
               ) : (
-                <div className="text-center text-xs text-slate-400">
+                <div className="m-auto text-center text-xs text-slate-400">
                   請從左側上傳圖片或從既有執行批次擷取影片影格
                 </div>
               )}
             </div>
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400">
-              <span>提示：左鍵拖拉畫框 · 點擊框可拖移或拖曳四角縮放 · 右側可更改所屬類別</span>
-              <span className="font-mono">←/→ 換張 · 1~9 切類 · Delete 刪框 · C 沿用前張</span>
+              <span>提示：畫完框後直接拖曳框四角或四邊白色控制點即可縮放 · Ctrl+滾輪縮放畫面</span>
+              <span className="font-mono">
+                ←/→ 換張 · F 放大畫布 · 1~9 切類 · Delete 刪框 · C 沿用前張
+              </span>
             </div>
           </div>
 
-          {/* Right Column (3 cols): Class Manager & Box Inspector */}
-          <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
-            {/* Class Manager */}
-            <div className="studio-panel flex flex-col p-3">
-              <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
-                  <Tag className="h-3.5 w-3.5 text-blue-600" />
-                  <span>類別詞典 ({currentDataset.classes.length})</span>
-                </span>
-                <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-zinc-500">
+          {/* Right Column (3 cols, hidden in expanded mode): Class Manager & Box Inspector */}
+          {!canvasExpanded && (
+            <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
+              {/* Class Manager */}
+              <div className="studio-panel flex flex-col p-3">
+                <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
+                    <Tag className="h-3.5 w-3.5 text-blue-600" />
+                    <span>類別詞典 ({currentDataset.classes.length})</span>
+                  </span>
+                  <span className="text-[10px] text-zinc-400">雙擊可改名</span>
+                </div>
+
+                <div className="mb-2 flex gap-1.5">
                   <input
-                    type="checkbox"
-                    checked={prelabelAddClasses}
-                    onChange={(e) => setPrelabelAddClasses(e.target.checked)}
-                    className="rounded"
+                    type="text"
+                    value={newClassInput}
+                    onChange={(e) => setNewClassInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddClass();
+                      }
+                    }}
+                    placeholder="輸入新類別名（如 waste）..."
+                    className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs outline-none focus:border-blue-400 focus:bg-white"
                   />
-                  <span>預標納入新類</span>
-                </label>
-              </div>
+                  <button
+                    type="button"
+                    onClick={handleAddClass}
+                    className="rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
+                  >
+                    新增
+                  </button>
+                </div>
 
-              <div className="flex gap-1.5 mb-2">
-                <input
-                  type="text"
-                  value={newClassInput}
-                  onChange={(e) => setNewClassInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddClass();
-                    }
-                  }}
-                  placeholder="輸入新類別名（如 waste）..."
-                  className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs outline-none focus:border-blue-400 focus:bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddClass}
-                  className="rounded-xl bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800"
-                >
-                  新增
-                </button>
-              </div>
-
-              <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5 text-xs">
-                {currentDataset.classes.map((cname, idx) => {
-                  const st = getClassStyle(idx);
-                  const active = activeClassId === idx;
-                  return (
-                    <div
-                      key={`${idx}-${cname}`}
-                      onClick={() => setActiveClassId(idx)}
-                      className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-xl border px-2 py-1 transition ${
-                        active
-                          ? "border-slate-900 bg-slate-900/5 font-bold"
-                          : "border-zinc-200/80 bg-zinc-50/50 hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st.dotClass}`} />
-                        <span className="font-mono text-[10px] text-zinc-400">{idx}</span>
-                        {renamingIdx === idx ? (
-                          <input
-                            autoFocus
-                            value={renamingText}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => setRenamingText(e.target.value)}
-                            onBlur={() => handleCommitRenameClass(idx)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") handleCommitRenameClass(idx);
-                              if (e.key === "Escape") setRenamingIdx(null);
-                            }}
-                            className="w-full rounded border border-blue-400 bg-white px-1 py-0.5 text-[11px] outline-none"
-                          />
-                        ) : (
-                          <span
-                            onDoubleClick={(e) => {
-                              e.stopPropagation();
-                              setRenamingIdx(idx);
-                              setRenamingText(cname);
-                            }}
-                            title="雙擊重新命名"
-                            className="truncate text-[11px] text-zinc-800"
-                          >
-                            {cname}
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemoveClass(idx);
-                        }}
-                        title="刪除此類別"
-                        className="rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5 text-xs">
+                  {currentDataset.classes.map((cname, idx) => {
+                    const st = getClassStyle(idx);
+                    const active = activeClassId === idx;
+                    return (
+                      <div
+                        key={`${idx}-${cname}`}
+                        onClick={() => setActiveClassId(idx)}
+                        className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-xl border px-2 py-1 transition ${
+                          active
+                            ? "border-slate-900 bg-slate-900/5 font-bold"
+                            : "border-zinc-200/80 bg-zinc-50/50 hover:bg-white"
+                        }`}
                       >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Object Boxes List for Current Image */}
-            <div className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-              <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                  <span>本張標註框 ({draftBoxes.length})</span>
-                </span>
-                <span className="font-mono text-[10px] text-zinc-400">YOLO cx cy w h</span>
-              </div>
-
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 text-[11px]">
-                {draftBoxes.length === 0 && (
-                  <p className="py-8 text-center text-xs text-zinc-400">
-                    在中央畫布拖曳滑鼠，或點上方「預標目前這張」產生偵測框。
-                  </p>
-                )}
-                {draftBoxes.map((box, idx) => {
-                  const st = getClassStyle(box.class_id);
-                  const isSel = box.id === selectedBoxId;
-                  return (
-                    <div
-                      key={box.id}
-                      onClick={() => setSelectedBoxId(box.id)}
-                      className={`cursor-pointer rounded-xl border p-2 transition ${
-                        isSel
-                          ? "border-blue-500 bg-blue-50/70 ring-1 ring-blue-300"
-                          : "border-zinc-200/80 bg-zinc-50/50 hover:bg-white"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${st.dotClass}`} />
-                          <span className="font-mono font-bold text-zinc-600">#{idx + 1}</span>
-                          <select
-                            value={box.class_id}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              if (!currentItem) return;
-                              const cid = Number(e.target.value);
-                              const next = draftBoxes.map((b) =>
-                                b.id === box.id ? { ...b, class_id: cid, source: "manual" as const } : b
-                              );
-                              setDraftBoxes(next);
-                              persistItemChanges(currentItem.id, next);
-                            }}
-                            className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-zinc-800"
-                          >
-                            {currentDataset.classes.map((cname, cid) => (
-                              <option key={cid} value={cid}>
-                                {cid}: {cname}
-                              </option>
-                            ))}
-                          </select>
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st.dotClass}`} />
+                          <span className="font-mono text-[10px] text-zinc-400">{idx}</span>
+                          {renamingIdx === idx ? (
+                            <input
+                              autoFocus
+                              value={renamingText}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setRenamingText(e.target.value)}
+                              onBlur={() => handleCommitRenameClass(idx)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") handleCommitRenameClass(idx);
+                                if (e.key === "Escape") setRenamingIdx(null);
+                              }}
+                              className="w-full rounded border border-blue-400 bg-white px-1 py-0.5 text-[11px] outline-none"
+                            />
+                          ) : (
+                            <span
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingIdx(idx);
+                                setRenamingText(cname);
+                              }}
+                              title="雙擊重新命名"
+                              className="truncate text-[11px] text-zinc-800"
+                            >
+                              {cname}
+                            </span>
+                          )}
                         </div>
-                        {box.source === "ai" && (
-                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-indigo-700">
-                            AI {box.conf != null ? `${Math.round(box.conf * 100)}%` : ""}
-                          </span>
-                        )}
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleDeleteBox(box.id);
+                            handleRemoveClass(idx);
                           }}
-                          className="rounded p-0.5 text-zinc-400 hover:text-rose-600"
-                          title="刪除此框"
+                          title="刪除此類別"
+                          className="rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <X className="h-3 w-3" />
                         </button>
                       </div>
-                      <div className="mt-1 pl-3.5 font-mono text-[10px] text-zinc-500">
-                        ({box.x_center.toFixed(3)}, {box.y_center.toFixed(3)}) ·{" "}
-                        {box.width.toFixed(3)} × {box.height.toFixed(3)}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Object Boxes List for Current Image */}
+              <div className="studio-panel flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+                <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    <span>本張標註框 ({draftBoxes.length})</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-400">YOLO cx cy w h</span>
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5 text-[11px]">
+                  {draftBoxes.length === 0 && (
+                    <p className="py-8 text-center text-xs text-zinc-400">
+                      在中央畫布拖曳滑鼠框選目標物件。
+                    </p>
+                  )}
+                  {draftBoxes.map((box, idx) => {
+                    const st = getClassStyle(box.class_id);
+                    const isSel = box.id === selectedBoxId;
+                    return (
+                      <div
+                        key={box.id}
+                        onClick={() => setSelectedBoxId(box.id)}
+                        className={`cursor-pointer rounded-xl border p-2 transition ${
+                          isSel
+                            ? "border-blue-500 bg-blue-50/70 ring-1 ring-blue-300"
+                            : "border-zinc-200/80 bg-zinc-50/50 hover:bg-white"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${st.dotClass}`} />
+                            <span className="font-mono font-bold text-zinc-600">#{idx + 1}</span>
+                            <select
+                              value={box.class_id}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                if (!currentItem) return;
+                                const cid = Number(e.target.value);
+                                const next = draftBoxes.map((b) =>
+                                  b.id === box.id
+                                    ? { ...b, class_id: cid, source: "manual" as const }
+                                    : b
+                                );
+                                draftBoxesRef.current = next;
+                                setDraftBoxes(next);
+                                persistItemChanges(currentItem.id, next);
+                              }}
+                              className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-zinc-800"
+                            >
+                              {currentDataset.classes.map((cname, cid) => (
+                                <option key={cid} value={cid}>
+                                  {cid}: {cname}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteBox(box.id);
+                            }}
+                            className="rounded p-0.5 text-zinc-400 hover:text-rose-600"
+                            title="刪除此框"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="mt-1 pl-3.5 font-mono text-[10px] text-zinc-500">
+                          ({box.x_center.toFixed(3)}, {box.y_center.toFixed(3)}) ·{" "}
+                          {box.width.toFixed(3)} × {box.height.toFixed(3)}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1599,6 +1724,124 @@ export const DatasetStudio: React.FC = () => {
                 className="rounded-full bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
               >
                 建立資料集
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Custom Train / Val / Test Split Modal */}
+      {splitModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm">
+          <form onSubmit={handleApplyCustomSplit} className="studio-panel w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Scissors className="h-4 w-4 text-amber-600" />
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  自訂 Train / Val / Test 切分比例
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSplitModalOpen(false)}
+                className="rounded-full p-1 text-zinc-400 hover:bg-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-4 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {SPLIT_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      setSplitTrainRatio(p.train);
+                      setSplitValRatio(p.val);
+                      setSplitTestRatio(p.test);
+                    }}
+                    className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[10px] font-semibold text-zinc-700 hover:border-amber-300 hover:bg-amber-50"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-slate-700">Train 權重/比例</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={splitTrainRatio}
+                    onChange={(e) => setSplitTrainRatio(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-amber-700">Val 權重/比例</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={splitValRatio}
+                    onChange={(e) => setSplitValRatio(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-emerald-700">Test 權重/比例</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={splitTestRatio}
+                    onChange={(e) => setSplitTestRatio(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
+                <div className="flex items-center justify-between text-[11px] font-bold text-zinc-700">
+                  <span>預計分配結果（共 {items.length} 張）</span>
+                  <span className="font-mono text-zinc-500">
+                    總和：{splitTrainRatio + splitValRatio + splitTestRatio}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center font-mono text-xs">
+                  <div className="rounded-lg bg-slate-200/70 py-1.5 font-bold text-slate-800">
+                    Train {splitPreview.train} 張
+                  </div>
+                  <div className="rounded-lg bg-amber-100 py-1.5 font-bold text-amber-800">
+                    Val {splitPreview.val} 張
+                  </div>
+                  <div className="rounded-lg bg-emerald-100 py-1.5 font-bold text-emerald-800">
+                    Test {splitPreview.test} 張
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/70 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setSplitModalOpen(false)}
+                className="rounded-full border border-zinc-200 bg-white px-4 py-1.5 text-xs font-semibold text-zinc-700"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={splitTrainRatio + splitValRatio + splitTestRatio <= 0}
+                className="rounded-full bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-40"
+              >
+                套用比例切分
               </button>
             </div>
           </form>
@@ -1691,7 +1934,7 @@ export const DatasetStudio: React.FC = () => {
                 </div>
               </div>
 
-              <div className="space-y-1.5 rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5">
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5">
                 <label className="flex cursor-pointer items-center gap-2">
                   <input
                     type="checkbox"
@@ -1699,16 +1942,6 @@ export const DatasetStudio: React.FC = () => {
                     onChange={(e) => setFrameOnlyAlerts(e.target.checked)}
                   />
                   <span className="font-semibold text-zinc-800">僅擷取觸發異常區間影格</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={frameAutoPrelabel}
-                    onChange={(e) => setFrameAutoPrelabel(e.target.checked)}
-                  />
-                  <span className="font-semibold text-indigo-700">
-                    擷取後立即用 {prelabelModel} 自動 AI 預標註
-                  </span>
                 </label>
               </div>
             </div>

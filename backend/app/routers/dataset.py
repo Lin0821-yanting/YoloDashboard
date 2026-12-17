@@ -30,8 +30,6 @@ from app.database import (
     update_dataset,
     update_dataset_item,
 )
-from app.engine.image_ops import resolve_model_identifier
-from app.engine.inference import inference_engine
 
 router = APIRouter(tags=["dataset"])
 
@@ -72,7 +70,7 @@ class DatasetBoxIn(BaseModel):
 
 class DatasetItemAnnotationsUpdate(BaseModel):
     annotations: Optional[List[DatasetBoxIn]] = None
-    split: Optional[str] = Field(default=None, pattern="^(train|val)$")
+    split: Optional[str] = Field(default=None, pattern="^(train|val|test)$")
 
 
 class DatasetImportFramesRequest(BaseModel):
@@ -80,23 +78,13 @@ class DatasetImportFramesRequest(BaseModel):
     interval_sec: float = Field(default=1.0, ge=0.1, le=60.0)
     max_frames: int = Field(default=20, ge=1, le=120)
     only_alerts: bool = False
-    prelabel: bool = False
-    model_name: str = "yolo11n.pt"
-    conf: float = Field(default=0.25, ge=0.01, le=0.99)
-    split: str = Field(default="auto", pattern="^(auto|train|val)$")
-
-
-class DatasetPrelabelRequest(BaseModel):
-    item_ids: Optional[List[str]] = None
-    model_name: str = "yolo11n.pt"
-    conf: float = Field(default=0.25, ge=0.01, le=0.99)
-    imgsz: int = Field(default=640, ge=160, le=1280)
-    overwrite: bool = False
-    add_missing_classes: bool = True
+    split: str = Field(default="auto", pattern="^(auto|train|val|test)$")
 
 
 class DatasetAutoSplitRequest(BaseModel):
-    val_ratio: float = Field(default=0.2, ge=0.0, le=0.8)
+    train_ratio: float = Field(default=70.0, ge=0.0, le=100.0)
+    val_ratio: float = Field(default=20.0, ge=0.0, le=100.0)
+    test_ratio: float = Field(default=10.0, ge=0.0, le=100.0)
 
 
 def _dataset_images_dir(dataset_id: str) -> Path:
@@ -112,72 +100,15 @@ def _safe_stem(filename: str) -> str:
 
 
 def _assign_split(requested: str, existing_count: int) -> str:
-    if requested in ("train", "val"):
+    if requested in ("train", "val", "test"):
         return requested
-    # 80/20 deterministic rotation on upload/import when set to auto
-    return "val" if (existing_count % 5 == 4) else "train"
-
-
-def _prelabel_single_image(
-    img_path: Path,
-    model_path: str,
-    conf: float,
-    imgsz: int,
-    classes: List[str],
-    add_missing_classes: bool,
-) -> tuple[List[Dict[str, Any]], List[str]]:
-    frame = cv2.imread(str(img_path))
-    if frame is None:
-        return [], classes
-    h, w = frame.shape[:2]
-    if w <= 0 or h <= 0:
-        return [], classes
-
-    detections = inference_engine.infer_frame(
-        model_path=model_path,
-        frame=frame,
-        conf=conf,
-        tracker="none",
-        imgsz=imgsz,
-    )
-
-    updated_classes = list(classes)
-    lower_index = {c.lower(): idx for idx, c in enumerate(updated_classes)}
-    boxes: List[Dict[str, Any]] = []
-
-    for det in detections:
-        cname = str(det.cls_name).strip()
-        if not cname:
-            continue
-        cid = lower_index.get(cname.lower())
-        if cid is None:
-            if not add_missing_classes:
-                continue
-            cid = len(updated_classes)
-            updated_classes.append(cname)
-            lower_index[cname.lower()] = cid
-
-        x1, y1, x2, y2 = det.bbox
-        bw = max(1.0, x2 - x1)
-        bh = max(1.0, y2 - y1)
-        xc = (x1 + x2) * 0.5 / w
-        yc = (y1 + y2) * 0.5 / h
-        nw = bw / w
-        nh = bh / h
-        boxes.append(
-            {
-                "id": uuid.uuid4().hex[:12],
-                "class_id": cid,
-                "x_center": round(max(0.0, min(1.0, xc)), 6),
-                "y_center": round(max(0.0, min(1.0, yc)), 6),
-                "width": round(max(0.002, min(1.0, nw)), 6),
-                "height": round(max(0.002, min(1.0, nh)), 6),
-                "source": "ai",
-                "conf": round(float(det.conf), 4),
-            }
-        )
-
-    return boxes, updated_classes
+    # Default 70/20/10 rotation on upload/import when set to auto
+    mod = existing_count % 10
+    if mod in (7, 8):
+        return "val"
+    if mod == 9:
+        return "test"
+    return "train"
 
 
 @router.get("/api/datasets")
@@ -380,28 +311,6 @@ async def api_import_video_frames(dataset_id: str, payload: DatasetImportFramesR
     if not created_items:
         raise HTTPException(status_code=400, detail="此條件下無可擷取的影格（若勾選僅擷取異常區間，請確認該影片有觸發事件）")
 
-    if payload.prelabel:
-        resolved_model = resolve_model_identifier(payload.model_name)
-
-        def _prelabel_new():
-            cur_classes = list(get_dataset(dataset_id)["classes"])
-            updated_items: List[Dict[str, Any]] = []
-            for it in created_items:
-                boxes, cur_classes = _prelabel_single_image(
-                    Path(it["image_path"]),
-                    resolved_model,
-                    payload.conf,
-                    640,
-                    cur_classes,
-                    True,
-                )
-                if cur_classes != get_dataset(dataset_id)["classes"]:
-                    update_dataset(dataset_id, classes=cur_classes)
-                updated_items.append(update_dataset_item(it["id"], annotations=boxes) or it)
-            return updated_items
-
-        created_items = await run_in_threadpool(_prelabel_new)
-
     return {"dataset": get_dataset(dataset_id), "items": created_items, "added": len(created_items)}
 
 
@@ -441,68 +350,17 @@ def api_delete_dataset_item(item_id: str):
 
 @router.post("/api/datasets/{dataset_id}/auto-split")
 def api_auto_split_dataset(dataset_id: str, payload: DatasetAutoSplitRequest):
-    res = auto_split_dataset(dataset_id, val_ratio=payload.val_ratio)
+    if (payload.train_ratio + payload.val_ratio + payload.test_ratio) <= 0:
+        raise HTTPException(status_code=422, detail="Train / Val / Test 比例總和必須大於 0")
+    res = auto_split_dataset(
+        dataset_id,
+        train_ratio=payload.train_ratio,
+        val_ratio=payload.val_ratio,
+        test_ratio=payload.test_ratio,
+    )
     if res is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
     return {"dataset": get_dataset(dataset_id), **res}
-
-
-@router.post("/api/datasets/{dataset_id}/prelabel")
-async def api_prelabel_dataset(dataset_id: str, payload: DatasetPrelabelRequest):
-    ds = get_dataset(dataset_id)
-    if not ds:
-        raise HTTPException(status_code=404, detail="Dataset not found")
-
-    all_items = list_dataset_items(dataset_id)
-    target_set = set(payload.item_ids) if payload.item_ids else None
-    candidates = [
-        it
-        for it in all_items
-        if (target_set is None or it["id"] in target_set)
-        and (payload.overwrite or target_set is not None or it["box_count"] == 0)
-    ]
-
-    if not candidates:
-        return {"dataset": ds, "processed": 0, "boxes_added": 0, "items": []}
-
-    resolved_model = resolve_model_identifier(payload.model_name)
-
-    def _run_batch():
-        cur_classes = list(ds["classes"])
-        boxes_total = 0
-        updated_items: List[Dict[str, Any]] = []
-        for it in candidates:
-            new_boxes, cur_classes = _prelabel_single_image(
-                Path(it["image_path"]),
-                resolved_model,
-                payload.conf,
-                payload.imgsz,
-                cur_classes,
-                payload.add_missing_classes,
-            )
-            if cur_classes != get_dataset(dataset_id)["classes"]:
-                update_dataset(dataset_id, classes=cur_classes)
-
-            final_boxes = new_boxes if (payload.overwrite or it["box_count"] == 0) else (it["annotations"] + new_boxes)
-            saved = update_dataset_item(it["id"], annotations=final_boxes)
-            if saved:
-                updated_items.append(saved)
-            boxes_total += len(new_boxes)
-        return updated_items, boxes_total
-
-    try:
-        updated_items, boxes_total = await run_in_threadpool(_run_batch)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"AI 預標註失敗: {type(exc).__name__}: {exc}")
-
-    return {
-        "dataset": get_dataset(dataset_id),
-        "processed": len(updated_items),
-        "boxes_added": boxes_total,
-        "items": updated_items,
-    }
 
 
 @router.get("/api/datasets/{dataset_id}/export-yolo")
@@ -512,10 +370,14 @@ def api_export_dataset_yolo(dataset_id: str):
         raise HTTPException(status_code=404, detail="Dataset not found")
     items = list_dataset_items(dataset_id)
     classes: List[str] = ds["classes"]
+    has_test = any(it["split"] == "test" for it in items)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for folder in ("images/train/", "images/val/", "labels/train/", "labels/val/"):
+        folders = ["images/train/", "images/val/", "labels/train/", "labels/val/"]
+        if has_test:
+            folders.extend(["images/test/", "labels/test/"])
+        for folder in folders:
             zf.writestr(folder, b"")
 
         # data.yaml & classes.txt formatted for Ultralytics YOLO training
@@ -523,9 +385,10 @@ def api_export_dataset_yolo(dataset_id: str):
             "path: .",
             "train: images/train",
             "val: images/val",
-            f"nc: {len(classes)}",
-            "names:",
         ]
+        if has_test:
+            yaml_lines.append("test: images/test")
+        yaml_lines.extend([f"nc: {len(classes)}", "names:"])
         for idx, cname in enumerate(classes):
             yaml_lines.append(f"  {idx}: {json.dumps(cname, ensure_ascii=False)}")
         zf.writestr("data.yaml", ("\n".join(yaml_lines) + "\n").encode("utf-8"))
@@ -536,7 +399,7 @@ def api_export_dataset_yolo(dataset_id: str):
             img_path = Path(it["image_path"])
             if not img_path.exists():
                 continue
-            split = "val" if it["split"] == "val" else "train"
+            split = it["split"] if it["split"] in ("train", "val", "test") else "train"
             ext = img_path.suffix.lower() or ".jpg"
             base_stem = _safe_stem(it["filename"])
             key = f"{split}/{base_stem}"

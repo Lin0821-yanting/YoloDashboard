@@ -540,8 +540,7 @@ export interface DatasetBox {
   y_center: number;
   width: number;
   height: number;
-  source?: "manual" | "ai";
-  conf?: number | null;
+  source?: "manual";
 }
 
 export interface DatasetRecord {
@@ -556,6 +555,7 @@ export interface DatasetRecord {
   box_count: number;
   train_count: number;
   val_count: number;
+  test_count: number;
 }
 
 export interface DatasetItemRecord {
@@ -565,7 +565,7 @@ export interface DatasetItemRecord {
   image_path: string;
   width: number;
   height: number;
-  split: "train" | "val";
+  split: "train" | "val" | "test";
   source_info: string;
   annotations: DatasetBox[];
   box_count: number;

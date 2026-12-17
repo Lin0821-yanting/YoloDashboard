@@ -113,7 +113,7 @@ export const StudioHomePage: React.FC<StudioHomePageProps> = ({
       id: "dataset",
       num: "05",
       title: "YOLO 資料集標註工作台",
-      desc: "上傳圖片或從影片擷取影格，支援 YOLO 模型一鍵預標註、拖拉調整 BBox、類別管理與匯出 data.yaml 訓練包。",
+      desc: "上傳圖片或從影片擷取影格，支援放大標記畫布與 BBox 縮放微調、自訂 Train/Val/Test 切分與匯出 data.yaml 訓練包。",
       cta: "標註資料集",
       accent: "from-amber-500 to-orange-600",
       icon: <Database className="h-5 w-5" />,
