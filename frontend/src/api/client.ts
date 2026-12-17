@@ -258,6 +258,32 @@ export const api = {
     }),
   benchmarkRun: (runId: string) =>
     apiFetch<StrideBenchmarkResult>(`/api/runs/${runId}/benchmark`),
+  exportRunGt: (runId: string) =>
+    apiFetch<{ run_id: string; project_id: string; count: number; items: unknown[] }>(
+      `/api/runs/${runId}/export-gt`
+    ),
+  importRunGt: (
+    runId: string,
+    payload: {
+      items: {
+        filename: string;
+        label?: string;
+        start_sec: number;
+        end_sec: number;
+        start_frame?: number;
+        end_frame?: number;
+        note?: string;
+      }[];
+      replace_existing?: boolean;
+    }
+  ) =>
+    apiFetch<{ run_id: string; imported: number; skipped: number }>(
+      `/api/runs/${runId}/import-gt`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
 
   listRunVideos: (runId: string, onlyAlerts = false) =>
     apiFetch<{ videos: VideoRecord[] }>(

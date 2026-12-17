@@ -2,6 +2,7 @@ import { ProjectRuleConfig, RoiItem } from "../types";
 
 export interface ProjectTemplate {
   id: string;
+  industry: string;
   title: string;
   subtitle: string;
   badge: string;
@@ -16,8 +17,9 @@ export interface ProjectTemplate {
 export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "roi_intrusion",
-    title: "警戒區侵入與停留警報",
-    subtitle: "畫出危險或管制區域，有人進入並停留超過設定秒數就發出警報。",
+    industry: "倉儲・安防・機房",
+    title: "禁區侵入與停留警報",
+    subtitle: "畫出危險機台或管制區域，人員進入並停留超過門檻秒數立即觸發警報。",
     badge: "最常用",
     recommendedModel: "yolo11n.pt",
     tracker: "bytetrack.yaml",
@@ -53,9 +55,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: "line_crossing",
-    title: "出入口越線計數統計",
-    subtitle: "在門口或車道畫一條虛擬線，自動計算進出方向的通過人數或車輛。",
-    badge: "人流／車流",
+    industry: "智慧零售・展場・門禁",
+    title: "出入口雙向人流統計",
+    subtitle: "在出入口畫一條虛擬線，即時統計進入 (A→B)、離開 (B→A) 與場內淨人數。",
+    badge: "商業分析",
     recommendedModel: "yolo11n.pt",
     tracker: "bytetrack.yaml",
     confThreshold: 0.35,
@@ -86,32 +89,68 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     ],
   },
   {
-    id: "object_presence",
-    title: "目標出現防抖警報",
-    subtitle: "不用畫區域，只要畫面連續出現指定目標（如人、車輛）超過幾幀就提醒。",
-    badge: "免畫區域",
+    id: "traffic_parking_flow",
+    industry: "智慧交通・停車場管理",
+    title: "違停停留＋車流越線雙規則",
+    subtitle: "同時監控禁停紅線車輛滯留，並透過越線統計車道進出流量。",
+    badge: "複合規則",
     recommendedModel: "yolo11n.pt",
     tracker: "bytetrack.yaml",
-    confThreshold: 0.4,
-    defaultRois: [],
+    confThreshold: 0.3,
+    suggestedRoi: { name: "zone_a", type: "polygon", hint: "請繪製違停區 zone_a 與車流線 line_1" },
+    defaultRois: [
+      {
+        id: "zone_a",
+        name: "zone_a",
+        type: "polygon",
+        points: [
+          [0.15, 0.4],
+          [0.6, 0.4],
+          [0.6, 0.85],
+          [0.15, 0.85],
+        ],
+        color: "#a855f7",
+      },
+      {
+        id: "line_1",
+        name: "line_1",
+        type: "line",
+        points: [
+          [0.65, 0.2],
+          [0.65, 0.9],
+        ],
+        color: "#f59e0b",
+      },
+    ],
     rules: [
       {
-        rule_id: "builtin.threshold_filter",
+        rule_id: "builtin.roi_zone",
         enabled: true,
         params: {
-          target_classes: "person",
-          min_conf: 0.4,
-          min_area: 0,
-          min_count: 1,
-          consecutive_frames: 3,
+          roi_name: "zone_a",
+          target_classes: "car,motorcycle,truck",
+          min_conf: 0.35,
+          dwell_seconds: 3.0,
+          anchor: "center",
+        },
+      },
+      {
+        rule_id: "builtin.line_crossing",
+        enabled: true,
+        params: {
+          line_name: "line_1",
+          target_classes: "car,motorcycle,truck",
+          min_conf: 0.35,
+          direction: "both",
         },
       },
     ],
   },
   {
     id: "ppe_helmet",
-    title: "工地安全帽配戴檢查",
-    subtitle: "檢查人員附近是否同時偵測到安全帽（需使用支援 helmet 類別之權重）。",
+    industry: "製造產線・工地職安",
+    title: "工安安全帽／防護配戴檢查",
+    subtitle: "檢查人員附近是否配戴安全帽（建議搭配含 helmet 類別之自訂訓練權重）。",
     badge: "工業安全",
     recommendedModel: "yolo11n.pt",
     tracker: "bytetrack.yaml",
@@ -133,14 +172,39 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     ],
   },
   {
+    id: "object_presence",
+    industry: "產線巡檢・全畫面防抖",
+    title: "目標出現防抖警報（免畫區域）",
+    subtitle: "不需標記 ROI，只要目標連續多幀穩定出現超過門檻即提醒。",
+    badge: "免畫區域",
+    recommendedModel: "yolo11n.pt",
+    tracker: "bytetrack.yaml",
+    confThreshold: 0.4,
+    defaultRois: [],
+    rules: [
+      {
+        rule_id: "builtin.threshold_filter",
+        enabled: true,
+        params: {
+          target_classes: "person",
+          min_conf: 0.4,
+          min_area: 0,
+          min_count: 1,
+          consecutive_frames: 3,
+        },
+      },
+    ],
+  },
+  {
     id: "littering",
-    title: "亂丟垃圾行為分析 (人-物分離)",
-    subtitle: "追蹤行人與隨身物/垃圾袋，當物件被留置原地且人員離開時觸發警報。",
+    industry: "市政環保・公共安全",
+    title: "亂丟物品行為分析 (人-物分離)",
+    subtitle: "追蹤行人與物件距離，當物件被留置靜止且人員離開時觸發（特殊垃圾袋需專用權重）。",
     badge: "環境執法",
     recommendedModel: "yolo11s.pt",
     tracker: "bytetrack.yaml",
     confThreshold: 0.25,
-    suggestedRoi: { name: "zone_a", type: "polygon", hint: "畫出要執法監控的路邊區域" },
+    suggestedRoi: { name: "zone_a", type: "polygon", hint: "畫出監控區域（選填）" },
     defaultRois: [],
     rules: [
       {
@@ -148,7 +212,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
         enabled: true,
         params: {
           person_class: "person",
-          trash_classes: "bottle,cup,backpack,handbag,suitcase,bag,box,waste",
+          trash_classes: "bottle,cup,backpack,handbag,suitcase",
           roi_name: "",
           min_conf: 0.25,
           assoc_distance_px: 140,
@@ -161,8 +225,9 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: "pure_detect",
-    title: "純視覺探索模式",
-    subtitle: "不套用任何警報規則，單純即時觀看 YOLO 偵測框與追蹤 ID 表現。",
+    industry: "通用快速檢視",
+    title: "純 AI 偵測與追蹤探索",
+    subtitle: "不套用警報邏輯，直接檢視模型辨識框、類別名稱與追蹤 ID 穩定度。",
     badge: "快速看框",
     recommendedModel: "yolo11n.pt",
     tracker: "bytetrack.yaml",

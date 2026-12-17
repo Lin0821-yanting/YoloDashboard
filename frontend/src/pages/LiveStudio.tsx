@@ -18,11 +18,15 @@ import { api, createLiveSocket } from "../api/client";
 import { CanvasOverlay } from "../components/CanvasOverlay";
 import { LiveFramePayload, OverlayItem, Project, RoiItem } from "../types";
 import { getNextRoiName } from "../utils/roiNaming";
+import { formatRuleParamLabel } from "../utils/ruleLabels";
 
 interface LiveStudioProps {
   runId: string | null;
   project: Project | null;
+  projects?: Project[];
   onRefreshProjects: () => Promise<void>;
+  onStartProject?: (projectId: string) => Promise<void>;
+  onGoProjects?: () => void;
   onGoBatchWall: (runId: string) => void;
   onOpenReview?: (runId: string, videoId?: string) => void;
 }
@@ -30,7 +34,10 @@ interface LiveStudioProps {
 export const LiveStudio: React.FC<LiveStudioProps> = ({
   runId,
   project,
+  projects = [],
   onRefreshProjects,
+  onStartProject,
+  onGoProjects,
   onGoBatchWall,
   onOpenReview,
 }) => {
@@ -49,6 +56,8 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
   );
   const [paramDrafts, setParamDrafts] = useState<Record<string, Record<string, string>>>({});
   const [appliedParamKey, setAppliedParamKey] = useState<string>("");
+  const [startingProjectId, setStartingProjectId] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string>("");
 
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -175,9 +184,82 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
   if (!runId) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50 text-slate-500">
-        <Activity className="h-10 w-10 text-slate-400" />
-        <p className="text-sm">尚未啟動即時辨識任務，請先在「專案與來源」頁面點擊「開始即時辨識」。</p>
+      <div className="flex h-full items-center justify-center p-6" translate="no">
+        <div className="studio-panel w-full max-w-2xl p-6 text-xs">
+          <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+                <Activity className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">即時監控與互動除錯室</h2>
+                <p className="mt-0.5 text-[11px] text-zinc-500">
+                  選擇下方現有流程直接啟動即時辨識，或先至「場景與規則」編排攝影機／影片工作流
+                </p>
+              </div>
+            </div>
+            {onGoProjects && (
+              <button
+                type="button"
+                onClick={onGoProjects}
+                className="shrink-0 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 font-semibold text-zinc-700 hover:bg-zinc-50"
+              >
+                前往場景與規則 →
+              </button>
+            )}
+          </div>
+
+          {launchError && (
+            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-rose-700">
+              {launchError}
+            </div>
+          )}
+
+          <div className="mt-4 space-y-2">
+            <div className="text-[11px] font-bold text-zinc-500">可立即啟動的流程專案 ({projects.length})</div>
+            {projects.length > 0 && onStartProject ? (
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                {projects.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 transition hover:border-indigo-300 hover:bg-white"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-bold text-zinc-900">{p.name}</div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-zinc-400">
+                        {p.source_type} · {(p.rules || []).filter((r) => r.enabled).length} 規則 ·{" "}
+                        {p.model_path.split(/[\\/]/).pop()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={startingProjectId === p.id}
+                      onClick={async () => {
+                        setStartingProjectId(p.id);
+                        setLaunchError("");
+                        try {
+                          await onStartProject(p.id);
+                        } catch (e) {
+                          setLaunchError(e instanceof Error ? e.message : String(e));
+                        } finally {
+                          setStartingProjectId(null);
+                        }
+                      }}
+                      className="flex shrink-0 items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 py-1.5 font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>{startingProjectId === p.id ? "啟動中..." : "立即監控"}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-zinc-200 p-6 text-center text-zinc-400">
+                尚無儲存的場景流程，請先前往「場景與規則」套用行業範本或建立新專案。
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -484,12 +566,34 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
           </div>
         </div>
 
+        {/* Live Analytics KPI Summary */}
+        <div className="grid grid-cols-3 gap-2">
+          <div className="studio-panel px-3 py-2 text-center">
+            <div className="text-[10px] text-zinc-400">偵測目標</div>
+            <div className="font-mono text-sm font-extrabold text-zinc-900">
+              {frameData?.detections?.length ?? 0}
+            </div>
+          </div>
+          <div className="studio-panel px-3 py-2 text-center">
+            <div className="text-[10px] text-zinc-400">推論速度</div>
+            <div className="font-mono text-sm font-extrabold text-indigo-600">
+              {frameData?.actual_fps ?? "-"} <span className="text-[10px] font-normal">FPS</span>
+            </div>
+          </div>
+          <div className="studio-panel px-3 py-2 text-center">
+            <div className="text-[10px] text-zinc-400">觸發事件</div>
+            <div className="font-mono text-sm font-extrabold text-rose-600">
+              {frameData?.event_log?.length ?? 0}
+            </div>
+          </div>
+        </div>
+
         {/* Rule Results & Live Param Tuning */}
         <div className="studio-panel flex flex-1 flex-col gap-2.5 overflow-y-auto p-4">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
             <div>
-              <h3 className="text-xs font-bold text-zinc-900">即時規則判斷</h3>
-              <p className="text-[10px] text-zinc-400">輸入參數按 Enter 或點空白處即即時生效</p>
+              <h3 className="text-xs font-bold text-zinc-900">即時規則判斷與調參</h3>
+              <p className="text-[10px] text-zinc-400">暫停時可直接修改參數並即時生效</p>
             </div>
             <button
               onClick={() => sendCmd({ action: "reload_rules" })}
@@ -544,7 +648,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
                     {Object.entries(rr.metrics).map(([k, v]) => (
                       <span
                         key={k}
-                        className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-blue-700"
+                        className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[10px] text-indigo-700"
                       >
                         {k}: {String(v)}
                       </span>
@@ -554,39 +658,75 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
 
                 {/* Quick Live Param Edit */}
                 {cfg && Object.keys(cfg.params || {}).length > 0 && (
-                  <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-slate-200 pt-2">
+                  <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-zinc-200/70 pt-2">
                     {Object.entries(cfg.params).map(([k, v]) => {
                       const badgeKey = `${rr.rule_id}:${k}`;
                       const isApplied = appliedParamKey === badgeKey;
+                      const currentVal = drafts[k] ?? String(v);
                       return (
-                        <div key={k} className="flex items-center gap-1">
-                          <span className="truncate text-[10px] text-slate-500" title={k}>
-                            {k}:
+                        <div key={k} className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[10px] font-medium text-zinc-600" title={k}>
+                            {formatRuleParamLabel(k)}
                           </span>
-                          <input
-                            value={drafts[k] ?? String(v)}
-                            onChange={(e) =>
-                              setParamDrafts((prev) => ({
-                                ...prev,
-                                [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
-                              }))
-                            }
-                            onBlur={(e) => commitParam(rr.rule_id, k, v, e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                commitParam(rr.rule_id, k, v, (e.target as HTMLInputElement).value);
-                                (e.target as HTMLInputElement).blur();
-                              }
-                            }}
-                            className={`w-full rounded border bg-white px-1.5 py-0.5 text-[11px] text-slate-800 transition ${
-                              isApplied ? "border-emerald-400 ring-1 ring-emerald-200" : "border-slate-200"
-                            }`}
-                          />
-                          {isApplied && (
-                            <span key="applied" className="shrink-0 text-[10px] font-semibold text-emerald-600">
-                              ✓
-                            </span>
-                          )}
+                          <div className="flex w-28 shrink-0 items-center gap-1">
+                            {k === "direction" ? (
+                              <select
+                                value={currentVal}
+                                onChange={(e) => {
+                                  setParamDrafts((prev) => ({
+                                    ...prev,
+                                    [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
+                                  }));
+                                  commitParam(rr.rule_id, k, v, e.target.value);
+                                }}
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-zinc-800"
+                              >
+                                <option value="both">雙向進出</option>
+                                <option value="A_to_B">進入 A→B</option>
+                                <option value="B_to_A">離開 B→A</option>
+                              </select>
+                            ) : k === "anchor" ? (
+                              <select
+                                value={currentVal}
+                                onChange={(e) => {
+                                  setParamDrafts((prev) => ({
+                                    ...prev,
+                                    [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
+                                  }));
+                                  commitParam(rr.rule_id, k, v, e.target.value);
+                                }}
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-zinc-800"
+                              >
+                                <option value="center">中心 center</option>
+                                <option value="bottom">腳底 bottom</option>
+                              </select>
+                            ) : (
+                              <input
+                                value={currentVal}
+                                onChange={(e) =>
+                                  setParamDrafts((prev) => ({
+                                    ...prev,
+                                    [rr.rule_id]: { ...(prev[rr.rule_id] || {}), [k]: e.target.value },
+                                  }))
+                                }
+                                onBlur={(e) => commitParam(rr.rule_id, k, v, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    commitParam(rr.rule_id, k, v, (e.target as HTMLInputElement).value);
+                                    (e.target as HTMLInputElement).blur();
+                                  }
+                                }}
+                                className={`w-full rounded-lg border bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-900 transition focus:border-indigo-400 focus:outline-none ${
+                                  isApplied ? "border-emerald-400 ring-1 ring-emerald-200" : "border-zinc-200"
+                                }`}
+                              />
+                            )}
+                            {isApplied && (
+                              <span key="applied" className="shrink-0 text-[10px] font-semibold text-emerald-600">
+                                ✓
+                              </span>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -597,18 +737,18 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
           })}
 
           {(!frameData?.rule_results || frameData.rule_results.length === 0) && (
-            <p className="text-xs text-slate-500">本專案尚未啟用判斷規則，目前僅顯示原始 YOLO 偵測框。</p>
+            <p className="text-xs text-zinc-400">本專案尚未啟用判斷規則，目前僅顯示原始 YOLO 偵測框。</p>
           )}
         </div>
 
         {/* Event Log */}
-        <div className="flex h-48 flex-col rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <div className="studio-panel flex h-48 flex-col p-3.5">
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-xs font-bold text-slate-800">即時觸發事件日誌</h3>
+            <h3 className="text-xs font-bold text-zinc-900">即時觸發事件日誌</h3>
             {onOpenReview && (
               <button
                 onClick={() => onOpenReview(runId, frameData?.video_id)}
-                className="text-[11px] font-semibold text-blue-600 hover:underline"
+                className="text-[11px] font-semibold text-indigo-600 hover:underline"
               >
                 開啟檢閱器確認完整片段 →
               </button>
@@ -618,19 +758,19 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
             {(frameData?.event_log || []).map((ev, i) => (
               <div
                 key={i}
-                className="flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5"
+                className="flex items-start justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5"
               >
                 <div>
                   <span className="font-mono font-semibold text-rose-600">
                     #{ev.frame_idx} ({ev.t}s)
                   </span>{" "}
-                  <span className="font-medium text-slate-800">{ev.rule_name}</span>
-                  <div className="text-slate-600">{ev.message}</div>
+                  <span className="font-medium text-zinc-800">{ev.rule_name}</span>
+                  <div className="text-zinc-600">{ev.message}</div>
                 </div>
                 {onOpenReview && ev.video_id && (
                   <button
                     onClick={() => onOpenReview(runId, ev.video_id)}
-                    className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+                    className="shrink-0 rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-700 hover:bg-zinc-100"
                     title="跳至連續檢閱器查看前後片段"
                   >
                     檢閱
@@ -639,7 +779,7 @@ export const LiveStudio: React.FC<LiveStudioProps> = ({
               </div>
             ))}
             {(!frameData?.event_log || frameData.event_log.length === 0) && (
-              <p className="text-slate-400">尚未觸發任何警報事件。</p>
+              <p className="text-zinc-400">尚未觸發任何警報事件。</p>
             )}
           </div>
         </div>

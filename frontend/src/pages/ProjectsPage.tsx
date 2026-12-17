@@ -6,6 +6,7 @@ import {
   Cpu,
   FolderKanban,
   GripHorizontal,
+  Layers,
   Pentagon,
   Play,
   Plus,
@@ -14,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Video,
   X,
@@ -61,11 +63,19 @@ const DEFAULT_FORM: WorkflowFormState = {
 
 function summarizeRuleParams(params: Record<string, string | number | boolean>): string {
   const parts: string[] = [];
-  if (params.roi_name) parts.push(`ROI=${params.roi_name}`);
-  if (params.line_name) parts.push(`線=${params.line_name}`);
-  if (params.dwell_seconds !== undefined) parts.push(`停留 ${params.dwell_seconds}s`);
-  if (params.direction !== undefined) parts.push(`方向=${params.direction}`);
-  if (params.target_classes) parts.push(`目標=${params.target_classes}`);
+  if (params.roi_name) parts.push(`區域 ${params.roi_name}`);
+  if (params.line_name) parts.push(`越線 ${params.line_name}`);
+  if (params.dwell_seconds !== undefined) parts.push(`停留 ≥ ${params.dwell_seconds}s`);
+  if (params.abandon_seconds !== undefined) parts.push(`留置 ≥ ${params.abandon_seconds}s`);
+  if (params.direction !== undefined) {
+    const dirMap: Record<string, string> = {
+      both: "雙向進出",
+      A_to_B: "進入 (A→B)",
+      B_to_A: "離開 (B→A)",
+    };
+    parts.push(dirMap[String(params.direction)] || String(params.direction));
+  }
+  if (params.target_classes) parts.push(`類別 ${params.target_classes}`);
   if (params.consecutive_frames !== undefined) parts.push(`連續 ${params.consecutive_frames} 幀`);
   return parts.slice(0, 4).join(" · ") || "點擊右側微調參數";
 }
@@ -128,6 +138,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   const [saving, setSaving] = useState(false);
   const [starting, setStarting] = useState(false);
   const [creatingDemo, setCreatingDemo] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
   const [projectRuns, setProjectRuns] = useState<RunRecord[]>([]);
   const [noticeMsg, setNoticeMsg] = useState("");
@@ -235,7 +246,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
       await onRefreshProjects();
       setIsCreating(false);
       onSelectProject(res.project.id);
-      setNoticeMsg("已建立「入門範例專案」，點擊右上方「開始辨識」即可體驗！");
+      setNoticeMsg("已建立「入門範例專案」，點擊右上方「開始執行」或「預檢」即可體驗！");
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -515,6 +526,18 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
 
   const enabledRulesCount = ruleConfigs.filter((r) => r.enabled).length;
   const enabledOpsCount = preprocessOps.filter((o) => o.enabled).length;
+  const hasSourceReady = Boolean(form.source_uri.trim());
+  const roiNamesSet = useMemo(() => new Set(rois.map((r) => r.name)), [rois]);
+  const missingRoiRef = useMemo(() => {
+    for (const rc of ruleConfigs) {
+      if (!rc.enabled) continue;
+      for (const k of ["roi_name", "line_name"]) {
+        const ref = String(rc.params?.[k] || "").trim();
+        if (ref && !roiNamesSet.has(ref)) return ref;
+      }
+    }
+    return null;
+  }, [ruleConfigs, roiNamesSet]);
 
   return (
     <div className="flex h-full flex-col gap-3 p-4" translate="no">
@@ -633,23 +656,14 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             )}
           </div>
 
-          <select
-            value=""
-            onChange={(e) => {
-              const tpl = PROJECT_TEMPLATES.find((t) => t.id === e.target.value);
-              if (tpl) applyTemplate(tpl);
-            }}
-            className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 focus:border-indigo-400 focus:outline-none"
+          <button
+            type="button"
+            onClick={() => setTemplateModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50/80 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100/80"
           >
-            <option value="" disabled>
-              套用快速範本...
-            </option>
-            {PROJECT_TEMPLATES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title} ({t.badge})
-              </option>
-            ))}
-          </select>
+            <Layers className="h-3.5 w-3.5" />
+            <span>行業範本庫</span>
+          </button>
 
           <button
             type="button"
@@ -772,7 +786,22 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
                       <span>1. 影像輸入來源</span>
                       <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
-                        {form.source_type}
+                        {form.source_type === "folder"
+                          ? "資料夾批次"
+                          : form.source_type === "video"
+                          ? "單一影片"
+                          : form.source_type === "webcam"
+                          ? "攝影機"
+                          : "RTSP 串流"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          hasSourceReady
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-amber-50 text-amber-700"
+                        }`}
+                      >
+                        {hasSourceReady ? "✓ 已就緒" : "待設定"}
                       </span>
                     </div>
                     <p className="mt-0.5 max-w-[300px] truncate font-mono text-[11px] text-zinc-500">
@@ -939,8 +968,21 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
                     <Pentagon className="h-4 w-4" />
                   </div>
                   <div>
-                    <div className="text-xs font-bold text-zinc-900">
-                      4. 空間警戒區 (ROI) 與越線 (Line)
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
+                      <span>4. 空間警戒區 (ROI) 與越線 (Line)</span>
+                      {missingRoiRef ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          ⚠ 缺「{missingRoiRef}」
+                        </span>
+                      ) : rois.length > 0 ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          ✓ {rois.length} 個區域
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500">
+                          選填
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-zinc-400">
                       {rois.length > 0
@@ -1158,10 +1200,72 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
           }
           projectRuns={projectRuns}
           onOpenBatchRun={onOpenBatchRun}
+          onSelectRoiNode={() => setSelection({ kind: "roi" })}
           deviceInfo={deviceInfo}
           triggerDrawSignal={triggerDrawSignal}
         />
       </div>
+
+      {/* Visual Industry Template Gallery Modal */}
+      {templateModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4 backdrop-blur-xs">
+          <div className="studio-panel flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-indigo-600" />
+                <div>
+                  <h2 className="text-sm font-bold text-zinc-900">跨行業 AI 場景範本庫</h2>
+                  <p className="text-[11px] text-zinc-400">
+                    選擇貼近您場域的範本一鍵套用模型、ROI 幾何與警報規則，之後可隨時於右側微調
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTemplateModalOpen(false)}
+                className="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto p-5 md:grid-cols-2">
+              {PROJECT_TEMPLATES.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  onClick={() => {
+                    applyTemplate(tpl);
+                    setTemplateModalOpen(false);
+                  }}
+                  className="group cursor-pointer rounded-2xl border border-zinc-200/90 bg-white p-4 transition hover:-translate-y-0.5 hover:border-indigo-400 hover:shadow-studio-hover"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                      {tpl.industry}
+                    </span>
+                    <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
+                      {tpl.badge}
+                    </span>
+                  </div>
+                  <h3 className="mt-2 text-sm font-bold text-zinc-900 group-hover:text-indigo-700">
+                    {tpl.title}
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-500">{tpl.subtitle}</p>
+                  <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-2.5 text-[11px]">
+                    <span className="font-mono text-zinc-400">
+                      {tpl.rules.length > 0
+                        ? `${tpl.rules.length} 條規則 · ${tpl.defaultRois.length} 個區域`
+                        : "純偵測無規則"}
+                    </span>
+                    <span className="font-semibold text-indigo-600 group-hover:translate-x-0.5 transition">
+                      套用此場景 →
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* File/Folder Picker Modal */}
       <PathPickerModal

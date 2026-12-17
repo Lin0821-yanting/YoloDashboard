@@ -767,6 +767,64 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     );
   };
 
+  const activeRunObj = useMemo(
+    () => runs.find((r) => r.id === selectedRunId) || null,
+    [runs, selectedRunId]
+  );
+  const parentRunId = useMemo(() => {
+    const p =
+      (activeRunObj?.summary?.parent_run_id as string | undefined) ||
+      (activeRunObj?.config_snapshot as Record<string, unknown> | undefined)?.parent_run_id;
+    return typeof p === "string" && runs.some((r) => r.id === p) ? p : null;
+  }, [activeRunObj, runs]);
+
+  const handleExportGtJson = async () => {
+    if (!selectedRunId) return;
+    const data = await api.exportRunGt(selectedRunId);
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `run_${selectedRunId.slice(0, 6)}_gt.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBannerMsg(`已匯出 ${data.count} 筆 Ground Truth 標註 JSON`);
+  };
+
+  const handleImportGtFile = async (file: File | null) => {
+    if (!file || !selectedRunId) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        items?: { filename: string; label?: string; start_sec: number; end_sec: number; note?: string }[];
+        clips?: { filename: string; gts?: { label?: string; start_sec: number; end_sec: number; note?: string }[] }[];
+      };
+      const items = parsed.items
+        ? parsed.items
+        : (parsed.clips || []).flatMap((c) =>
+            (c.gts || []).map((g) => ({
+              filename: c.filename,
+              label: g.label || "alert",
+              start_sec: g.start_sec,
+              end_sec: g.end_sec,
+              note: g.note || "",
+            }))
+          );
+      if (items.length === 0) {
+        setBannerMsg("JSON 中沒有可匯入的 GT 標註項目");
+        return;
+      }
+      const res = await api.importRunGt(selectedRunId, { items, replace_existing: false });
+      if (currentVideoId) {
+        setGtEvents((await api.listGroundTruth(currentVideoId)).ground_truth);
+      }
+      await refreshEvaluation(selectedRunId);
+      setBannerMsg(`已匯入 ${res.imported} 筆 GT 標註（略過 ${res.skipped} 筆不符檔名）`);
+    } catch (e) {
+      setBannerMsg(e instanceof Error ? `匯入 GT 失敗：${e.message}` : "匯入 GT 失敗");
+    }
+  };
+
   const handleRecompute = async (
     override?:
       | { ruleId: string; params: Record<string, unknown> }
@@ -837,6 +895,17 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           <span className="rounded-full bg-zinc-100/90 px-3 py-1 font-mono text-[11px] font-medium tabular-nums text-zinc-600">
             {stats.totalVideos} 部 · {stats.alertVideos} 異常 · {stats.totalAlerts} 事件
           </span>
+
+          {parentRunId && (
+            <button
+              type="button"
+              onClick={() => setCompareModalOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50/70 px-2.5 py-1 font-mono text-[10px] font-semibold text-violet-700 hover:bg-violet-100"
+              title="點擊直接與重算前的原始 Run A 對比差異"
+            >
+              <span>衍生自 #{parentRunId.slice(0, 6)} · 對比原版 →</span>
+            </button>
+          )}
 
           {evaluation && evaluation.gt_count > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -1142,6 +1211,28 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     >
                       ＋ 一鍵標記此刻瞬間 (±0.5s)
                     </button>
+                    <div className="flex w-full gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={handleExportGtJson}
+                        className="flex-1 rounded-full border border-zinc-200 bg-white py-1 text-[10px] font-medium text-zinc-700 hover:bg-zinc-50"
+                        title="將本批次 GT 匯出為可攜式 JSON（支援跨電腦重現）"
+                      >
+                        匯出 GT JSON
+                      </button>
+                      <label className="flex-1 cursor-pointer rounded-full border border-zinc-200 bg-white py-1 text-center text-[10px] font-medium text-zinc-700 hover:bg-zinc-50">
+                        匯入 GT JSON
+                        <input
+                          type="file"
+                          accept=".json,application/json"
+                          className="hidden"
+                          onChange={(e) => {
+                            handleImportGtFile(e.target.files?.[0] || null);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
                   <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
                     {visibleGtEvents.map((g, gi) => {
@@ -1646,7 +1737,8 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       {compareModalOpen && (
         <RunCompareModal
           runs={runs}
-          defaultRunA={selectedRunId || ""}
+          defaultRunA={parentRunId || selectedRunId || ""}
+          defaultRunB={parentRunId && selectedRunId ? selectedRunId : undefined}
           onClose={() => setCompareModalOpen(false)}
           onJumpToVideo={(rid, vid) => {
             onSelectRunId(rid);

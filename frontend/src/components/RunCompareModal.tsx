@@ -6,6 +6,7 @@ import { CompareRunsResult, RunRecord } from "../types";
 interface RunCompareModalProps {
   runs: RunRecord[];
   defaultRunA: string;
+  defaultRunB?: string;
   onClose: () => void;
   onJumpToVideo: (runId: string, videoId: string) => void;
 }
@@ -13,11 +14,14 @@ interface RunCompareModalProps {
 export const RunCompareModal: React.FC<RunCompareModalProps> = ({
   runs,
   defaultRunA,
+  defaultRunB,
   onClose,
   onJumpToVideo,
 }) => {
   const [runA, setRunA] = useState(defaultRunA || runs[0]?.id || "");
-  const [runB, setRunB] = useState(runs.find((r) => r.id !== (defaultRunA || runs[0]?.id))?.id || defaultRunA || "");
+  const [runB, setRunB] = useState(
+    defaultRunB || runs.find((r) => r.id !== (defaultRunA || runs[0]?.id))?.id || defaultRunA || ""
+  );
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<CompareRunsResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");

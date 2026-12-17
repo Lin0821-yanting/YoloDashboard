@@ -31,25 +31,11 @@ import {
 import { PreprocessOpsPanel } from "./PreprocessOpsPanel";
 import { RoiEditorPanel } from "./RoiEditorPanel";
 import { WorkflowNodeSelection } from "./WorkflowTypes";
-
-const PARAM_HINTS: Record<string, string> = {
-  target_classes: "只偵測哪些類別 (逗號分隔, 空=全部)",
-  target_class: "目標物件類別名稱",
-  primary_class: "主要主角物件 (如 person)",
-  required_class: "必須配對的物件 (如 helmet / vest)",
-  min_conf: "規則最低信心度門檻 (0~1)",
-  dwell_seconds: "持續停留幾秒才觸發警報",
-  consecutive_frames: "連續出現幾幀防抖觸發",
-  min_count: "至少出現幾個物件",
-  max_count: "超過此數量即觸發警報",
-  min_area: "最小框面積 (過濾遠景雜訊)",
-  roi_name: "對應畫布的區域 (ROI) 名稱",
-  line_name: "對應畫布的越線線段名稱",
-  direction: "越線方向 (雙向 / 進入 / 離開)",
-  iou_threshold: "兩物件重疊門檻 (0~1)",
-  max_distance_px: "兩物件中心最大距離 (像素, 0不限)",
-  anchor: "位置基準點 (center / bottom)",
-};
+import {
+  COMMON_TARGET_CLASSES,
+  formatRuleParamHint,
+  formatRuleParamLabel,
+} from "../utils/ruleLabels";
 
 export interface WorkflowFormState {
   name: string;
@@ -89,6 +75,7 @@ interface WorkflowInspectorProps {
   onOpenPicker: (mode: "dir" | "video" | "model", target: "model" | "source") => void;
   projectRuns: RunRecord[];
   onOpenBatchRun?: (runId: string) => void;
+  onSelectRoiNode?: () => void;
   deviceInfo?: DeviceInfo | null;
   triggerDrawSignal: { mode: "polygon" | "line"; seq: number } | null;
 }
@@ -120,6 +107,7 @@ export const WorkflowInspector: React.FC<WorkflowInspectorProps> = ({
   onOpenPicker,
   projectRuns,
   onOpenBatchRun,
+  onSelectRoiNode,
   deviceInfo,
   triggerDrawSignal,
 }) => {
@@ -554,16 +542,42 @@ export const WorkflowInspector: React.FC<WorkflowInspectorProps> = ({
                     <div className="text-[11px] font-bold text-zinc-800">規則參數微調</div>
                     {meta.param_schema.map((ps) => {
                       const val = cfg?.params?.[ps.key] ?? ps.default;
+                      const labelText = formatRuleParamLabel(ps.key);
+                      const hintText = formatRuleParamHint(ps.key);
+                      const isClassField = [
+                        "target_classes",
+                        "trash_classes",
+                        "target_class",
+                        "primary_class",
+                        "required_class",
+                      ].includes(ps.key);
+                      const isMultiClass = ps.key === "target_classes" || ps.key === "trash_classes";
+                      const activeClasses = String(val || "")
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const isRoiField = ps.key === "roi_name" || ps.key === "line_name";
+                      const matchingRois = rois.filter((r) =>
+                        ps.key === "line_name" ? r.type === "line" : r.type === "polygon"
+                      );
+                      const missingRoi =
+                        isRoiField &&
+                        String(val || "").trim().length > 0 &&
+                        !rois.some((r) => r.name === String(val).trim());
+
                       return (
-                        <div key={ps.key} className="space-y-1 border-b border-zinc-100 pb-2 last:border-0 last:pb-0">
-                          <div className="flex items-center justify-between">
-                            <label className="font-mono text-[11px] font-semibold text-zinc-800">
-                              {ps.key}
+                        <div key={ps.key} className="space-y-1.5 border-b border-zinc-100 pb-2.5 last:border-0 last:pb-0">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <label className="text-[11px] font-bold text-zinc-800">
+                              {labelText}{" "}
+                              <span className="font-mono text-[10px] font-normal text-zinc-400">
+                                ({ps.key})
+                              </span>
                             </label>
-                            {PARAM_HINTS[ps.key] && (
-                              <span className="text-[10px] text-zinc-400">{PARAM_HINTS[ps.key]}</span>
-                            )}
                           </div>
+                          {hintText && (
+                            <div className="text-[10px] text-zinc-400">{hintText}</div>
+                          )}
                           {ps.type === "bool" ? (
                             <input
                               type="checkbox"
@@ -608,27 +622,62 @@ export const WorkflowInspector: React.FC<WorkflowInspectorProps> = ({
                                 }}
                                 className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-900 focus:border-indigo-400 focus:bg-white focus:outline-none"
                               />
-                              {(ps.key === "roi_name" || ps.key === "line_name") && rois.length > 0 && (
+                              {isClassField && (
                                 <div className="flex flex-wrap gap-1 pt-0.5">
-                                  {rois
-                                    .filter((r) =>
-                                      ps.key === "line_name" ? r.type === "line" : r.type === "polygon"
-                                    )
-                                    .map((r) => (
+                                  {COMMON_TARGET_CLASSES.map((clsOpt) => {
+                                    const isActive = activeClasses.includes(clsOpt.id);
+                                    return (
                                       <button
-                                        key={r.id}
+                                        key={clsOpt.id}
                                         type="button"
-                                        onClick={() => onUpdateRuleParam(meta.rule_id, ps.key, r.name)}
-                                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                          String(val) === r.name
+                                        onClick={() => {
+                                          if (!isMultiClass) {
+                                            onUpdateRuleParam(meta.rule_id, ps.key, clsOpt.id);
+                                            return;
+                                          }
+                                          const nextList = isActive
+                                            ? activeClasses.filter((c) => c !== clsOpt.id)
+                                            : [...activeClasses, clsOpt.id];
+                                          onUpdateRuleParam(meta.rule_id, ps.key, nextList.join(","));
+                                        }}
+                                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
+                                          isActive
                                             ? "bg-indigo-600 text-white"
-                                            : "border border-zinc-200 bg-white text-zinc-600 hover:border-indigo-300"
+                                            : "border border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-indigo-300 hover:bg-indigo-50/40"
                                         }`}
                                       >
-                                        {r.name}
+                                        {clsOpt.label}
                                       </button>
-                                    ))}
+                                    );
+                                  })}
                                 </div>
+                              )}
+                              {isRoiField && matchingRois.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {matchingRois.map((r) => (
+                                    <button
+                                      key={r.id}
+                                      type="button"
+                                      onClick={() => onUpdateRuleParam(meta.rule_id, ps.key, r.name)}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                        String(val) === r.name
+                                          ? "bg-indigo-600 text-white"
+                                          : "border border-zinc-200 bg-white text-zinc-600 hover:border-indigo-300"
+                                      }`}
+                                    >
+                                      {r.name}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {(missingRoi || (isRoiField && matchingRois.length === 0)) && onSelectRoiNode && (
+                                <button
+                                  type="button"
+                                  onClick={onSelectRoiNode}
+                                  className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  ⚠ 尚未在畫布標記{ps.key === "line_name" ? "越線" : "區域"}，點此前往 Step 4 繪製 →
+                                </button>
                               )}
                             </>
                           )}
