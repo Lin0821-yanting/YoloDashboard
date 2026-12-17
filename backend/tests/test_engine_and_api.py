@@ -758,6 +758,7 @@ def test_a2_a3_a4_a6_eval_sweep_littering_and_export(isolated_env, monkeypatch):
     _make_sample_video(video_dir / "eval_clip.mp4", num_frames=12, fps=10.0)
 
     def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
+        time.sleep(0.002)
         return [Detection(cls_id=0, cls_name="person", conf=0.85, bbox=(50.0, 50.0, 140.0, 180.0), track_id=1)]
 
     monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)

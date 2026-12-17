@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.10.1] - 2026-12-18
+### Changed
+- **結果檢閱台動態多軌時間軸（`BatchReviewCenter.tsx`）**：
+  - 將原本寫死三軌的檢閱時間軸升級為依 `config_snapshot.rules` 啟用規則、本片觸發事件規則與 GT 標籤自動展開的 **動態 N+1 軌時間軸**（`N 條規則預測軌 + 1 條分色 GT 對照軌`）。
+  - 查表式統一所有內建規則與自訂 Python 規則（`RULE_APPEARANCE_PRESETS`＋`EXTRA_RULE_PALETTES`＋`api.listRules()` 規則名稱對照），統一處理區間長條與瞬間點事件（如 `builtin.line_crossing` 或 `< 0.15s`），並於左側軌道欄提供一鍵單規則篩選與 `✕ 顯示全部` 還原按鈕。
+  - GT 對照軌依事件長度由長到短層疊排序，避免短區間或瞬間 GT 被長區間遮蔽，並於切換執行批次時自動重設不存在的規則篩選。
+
 ## [v0.10.0] - 2026-12-17
 ### Changed
 - **Precision Optical Studio 視覺架構全面革新（介面層無膨脹純重構）**：

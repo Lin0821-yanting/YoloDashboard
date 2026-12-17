@@ -27,6 +27,7 @@ import { ViewfinderReticles } from "../components/ViewfinderReticles";
 import {
   GroundTruthEvent,
   PlaybackFrame,
+  RuleMeta,
   RunEvaluationResult,
   RunRecord,
   VideoEvent,
@@ -43,68 +44,161 @@ interface BatchReviewCenterProps {
 
 const PRE_ROLL_SEC = 0.5;
 
+interface RuleAppearance {
+  shortLabel: string;
+  dotClass: string;
+  barClass: string;
+  pillClass: string;
+  cardClass: string;
+  activeCardClass: string;
+  textClass: string;
+}
+
+const RULE_APPEARANCE_PRESETS: Record<string, RuleAppearance> = {
+  "builtin.roi_zone": {
+    shortLabel: "ROI 停留",
+    dotClass: "bg-violet-600",
+    barClass: "bg-violet-500",
+    pillClass: "border-violet-200 bg-violet-50 text-violet-800",
+    cardClass: "border-violet-200/90 bg-violet-50/35 hover:border-violet-300",
+    activeCardClass: "border-violet-400 bg-violet-50/80 ring-1 ring-violet-300",
+    textClass: "text-violet-700",
+  },
+  "builtin.line_crossing": {
+    shortLabel: "人流越線",
+    dotClass: "bg-amber-500",
+    barClass: "bg-amber-500",
+    pillClass: "border-amber-200 bg-amber-50 text-amber-800",
+    cardClass: "border-amber-200/90 bg-amber-50/35 hover:border-amber-300",
+    activeCardClass: "border-amber-400 bg-amber-50/80 ring-1 ring-amber-300",
+    textClass: "text-amber-700",
+  },
+  "builtin.threshold_filter": {
+    shortLabel: "目標防抖",
+    dotClass: "bg-sky-600",
+    barClass: "bg-sky-500",
+    pillClass: "border-sky-200 bg-sky-50 text-sky-800",
+    cardClass: "border-sky-200/90 bg-sky-50/35 hover:border-sky-300",
+    activeCardClass: "border-sky-400 bg-sky-50/80 ring-1 ring-sky-300",
+    textClass: "text-sky-700",
+  },
+  "builtin.object_relation": {
+    shortLabel: "物件配對",
+    dotClass: "bg-indigo-600",
+    barClass: "bg-indigo-500",
+    pillClass: "border-indigo-200 bg-indigo-50 text-indigo-800",
+    cardClass: "border-indigo-200/90 bg-indigo-50/35 hover:border-indigo-300",
+    activeCardClass: "border-indigo-400 bg-indigo-50/80 ring-1 ring-indigo-300",
+    textClass: "text-indigo-700",
+  },
+  "builtin.littering": {
+    shortLabel: "亂丟物品",
+    dotClass: "bg-rose-600",
+    barClass: "bg-rose-500",
+    pillClass: "border-rose-200 bg-rose-50 text-rose-800",
+    cardClass: "border-rose-200/90 bg-rose-50/35 hover:border-rose-300",
+    activeCardClass: "border-rose-400 bg-rose-50/80 ring-1 ring-rose-300",
+    textClass: "text-rose-700",
+  },
+  "custom.littering": {
+    shortLabel: "亂丟物品 (自訂)",
+    dotClass: "bg-pink-600",
+    barClass: "bg-pink-500",
+    pillClass: "border-pink-200 bg-pink-50 text-pink-800",
+    cardClass: "border-pink-200/90 bg-pink-50/35 hover:border-pink-300",
+    activeCardClass: "border-pink-400 bg-pink-50/80 ring-1 ring-pink-300",
+    textClass: "text-pink-700",
+  },
+  alert: {
+    shortLabel: "通用 (全規則)",
+    dotClass: "bg-emerald-600",
+    barClass: "bg-emerald-600",
+    pillClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    cardClass: "border-emerald-200 bg-emerald-50/40",
+    activeCardClass: "border-emerald-400 bg-emerald-50/80",
+    textClass: "text-emerald-700",
+  },
+};
+
+const EXTRA_RULE_PALETTES: Omit<RuleAppearance, "shortLabel">[] = [
+  {
+    dotClass: "bg-teal-600",
+    barClass: "bg-teal-500",
+    pillClass: "border-teal-200 bg-teal-50 text-teal-800",
+    cardClass: "border-teal-200/90 bg-teal-50/35 hover:border-teal-300",
+    activeCardClass: "border-teal-400 bg-teal-50/80 ring-1 ring-teal-300",
+    textClass: "text-teal-700",
+  },
+  {
+    dotClass: "bg-fuchsia-600",
+    barClass: "bg-fuchsia-500",
+    pillClass: "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800",
+    cardClass: "border-fuchsia-200/90 bg-fuchsia-50/35 hover:border-fuchsia-300",
+    activeCardClass: "border-fuchsia-400 bg-fuchsia-50/80 ring-1 ring-fuchsia-300",
+    textClass: "text-fuchsia-700",
+  },
+  {
+    dotClass: "bg-orange-600",
+    barClass: "bg-orange-500",
+    pillClass: "border-orange-200 bg-orange-50 text-orange-800",
+    cardClass: "border-orange-200/90 bg-orange-50/35 hover:border-orange-300",
+    activeCardClass: "border-orange-400 bg-orange-50/80 ring-1 ring-orange-300",
+    textClass: "text-orange-700",
+  },
+  {
+    dotClass: "bg-cyan-600",
+    barClass: "bg-cyan-500",
+    pillClass: "border-cyan-200 bg-cyan-50 text-cyan-800",
+    cardClass: "border-cyan-200/90 bg-cyan-50/35 hover:border-cyan-300",
+    activeCardClass: "border-cyan-400 bg-cyan-50/80 ring-1 ring-cyan-300",
+    textClass: "text-cyan-700",
+  },
+  {
+    dotClass: "bg-blue-600",
+    barClass: "bg-blue-500",
+    pillClass: "border-blue-200 bg-blue-50 text-blue-800",
+    cardClass: "border-blue-200/90 bg-blue-50/35 hover:border-blue-300",
+    activeCardClass: "border-blue-400 bg-blue-50/80 ring-1 ring-blue-300",
+    textClass: "text-blue-700",
+  },
+  {
+    dotClass: "bg-rose-600",
+    barClass: "bg-rose-500",
+    pillClass: "border-rose-200 bg-rose-50 text-rose-800",
+    cardClass: "border-rose-200/90 bg-rose-50/35 hover:border-rose-300",
+    activeCardClass: "border-rose-400 bg-rose-50/80 ring-1 ring-rose-300",
+    textClass: "text-rose-700",
+  },
+];
+
 function resolveEventRuleId(ev: VideoEvent): string {
   if (ev.rule_id) return ev.rule_id;
   if (ev.rule_name.includes("ROI")) return "builtin.roi_zone";
   if (ev.rule_name.includes("越線")) return "builtin.line_crossing";
   if (ev.rule_name.includes("防抖")) return "builtin.threshold_filter";
+  if (ev.rule_name.includes("配對")) return "builtin.object_relation";
   if (ev.rule_name.includes("亂丟")) return "custom.littering";
   return ev.rule_name;
 }
 
-function getRuleAppearance(ruleKey: string) {
-  if (ruleKey === "builtin.roi_zone" || ruleKey.includes("ROI")) {
-    return {
-      shortLabel: "ROI 停留",
-      dotClass: "bg-violet-600",
-      barClass: "bg-violet-500",
-      pillClass: "border-violet-200 bg-violet-50 text-violet-800",
-      cardClass: "border-violet-200/90 bg-violet-50/35 hover:border-violet-300",
-      activeCardClass: "border-violet-400 bg-violet-50/80 ring-1 ring-violet-300",
-      textClass: "text-violet-700",
-    };
+function getRuleAppearance(ruleKey: string, customName?: string): RuleAppearance {
+  if (RULE_APPEARANCE_PRESETS[ruleKey]) {
+    return RULE_APPEARANCE_PRESETS[ruleKey];
   }
-  if (ruleKey === "builtin.line_crossing" || ruleKey.includes("越線")) {
-    return {
-      shortLabel: "人流越線",
-      dotClass: "bg-amber-500",
-      barClass: "bg-amber-500",
-      pillClass: "border-amber-200 bg-amber-50 text-amber-800",
-      cardClass: "border-amber-200/90 bg-amber-50/35 hover:border-amber-300",
-      activeCardClass: "border-amber-400 bg-amber-50/80 ring-1 ring-amber-300",
-      textClass: "text-amber-700",
-    };
+  if (ruleKey.includes("ROI")) return RULE_APPEARANCE_PRESETS["builtin.roi_zone"];
+  if (ruleKey.includes("越線")) return RULE_APPEARANCE_PRESETS["builtin.line_crossing"];
+  if (ruleKey.includes("防抖")) return RULE_APPEARANCE_PRESETS["builtin.threshold_filter"];
+  if (ruleKey.includes("配對")) return RULE_APPEARANCE_PRESETS["builtin.object_relation"];
+
+  // Assign deterministic palette color to each custom/extra rule so lanes remain distinct.
+  let hash = 0;
+  for (let i = 0; i < ruleKey.length; i++) {
+    hash = (hash * 31 + ruleKey.charCodeAt(i)) >>> 0;
   }
-  if (ruleKey === "builtin.threshold_filter") {
-    return {
-      shortLabel: "目標防抖",
-      dotClass: "bg-sky-600",
-      barClass: "bg-sky-500",
-      pillClass: "border-sky-200 bg-sky-50 text-sky-800",
-      cardClass: "border-sky-200/90 bg-sky-50/35 hover:border-sky-300",
-      activeCardClass: "border-sky-400 bg-sky-50/80 ring-1 ring-sky-300",
-      textClass: "text-sky-700",
-    };
-  }
-  if (ruleKey === "alert") {
-    return {
-      shortLabel: "通用 (全規則)",
-      dotClass: "bg-emerald-600",
-      barClass: "bg-emerald-600",
-      pillClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
-      cardClass: "border-emerald-200 bg-emerald-50/40",
-      activeCardClass: "border-emerald-400 bg-emerald-50/80",
-      textClass: "text-emerald-700",
-    };
-  }
+  const palette = EXTRA_RULE_PALETTES[hash % EXTRA_RULE_PALETTES.length];
   return {
-    shortLabel: ruleKey.replace("builtin.", ""),
-    dotClass: "bg-rose-500",
-    barClass: "bg-rose-500",
-    pillClass: "border-rose-200 bg-rose-50 text-rose-800",
-    cardClass: "border-zinc-200/80 bg-zinc-50/60 hover:border-rose-200",
-    activeCardClass: "border-rose-300 bg-rose-50/70",
-    textClass: "text-rose-700",
+    shortLabel: customName || ruleKey.replace(/^builtin\.|^custom\./, ""),
+    ...palette,
   };
 }
 
@@ -131,6 +225,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const [gtEvents, setGtEvents] = useState<GroundTruthEvent[]>([]);
   const [gtRuleLabel, setGtRuleLabel] = useState<string>("builtin.roi_zone");
   const [ruleFilter, setRuleFilter] = useState<string>("all");
+  const [ruleMetaById, setRuleMetaById] = useState<Record<string, RuleMeta>>({});
   const [evalIou, setEvalIou] = useState<number>(0.5);
   const [evalTol, setEvalTol] = useState<number>(0.0);
   const [gtMarkStart, setGtMarkStart] = useState<number | null>(null);
@@ -194,6 +289,24 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   useEffect(() => {
     loadRuns();
   }, [loadRuns]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listRules()
+      .then((res) => {
+        if (cancelled) return;
+        const map: Record<string, RuleMeta> = {};
+        for (const r of res.rules || []) {
+          map[r.rule_id] = r;
+        }
+        setRuleMetaById(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (initialVideoId) {
@@ -690,29 +803,52 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   ]);
 
   const gtRuleOptions = useMemo(() => {
-    const labelMap: Record<string, string> = {
-      "builtin.roi_zone": "ROI 停留",
-      "builtin.line_crossing": "人流越線",
-      "builtin.threshold_filter": "目標防抖",
-      "builtin.object_relation": "物件配對",
-      "builtin.littering": "亂丟物品 (內建)",
-      "custom.littering": "亂丟物品",
-      alert: "通用 (全規則)",
-    };
     const activeRun = runs.find((r) => r.id === selectedRunId);
     const enabledIds = (activeRun?.config_snapshot?.rules || [])
       .filter((r) => r.enabled)
       .map((r) => r.rule_id);
-    const base = enabledIds.length > 0 ? enabledIds : ["builtin.roi_zone", "builtin.line_crossing"];
+    const eventIds = sortedEvents.map((ev) => resolveEventRuleId(ev));
+    const gtRuleIds = gtEvents.map((g) => g.label || "alert").filter((lbl) => lbl !== "alert");
+    const ordered = Array.from(new Set([...enabledIds, ...eventIds, ...gtRuleIds]));
+    const base = ordered.length > 0 ? ordered : ["builtin.roi_zone", "builtin.line_crossing"];
     const unique = Array.from(new Set([...base, "alert"]));
-    return unique.map((id) => ({ value: id, title: labelMap[id] || id }));
-  }, [runs, selectedRunId]);
+    return unique.map((id) => ({
+      value: id,
+      title: getRuleAppearance(id, ruleMetaById[id]?.name).shortLabel,
+    }));
+  }, [runs, selectedRunId, sortedEvents, gtEvents, ruleMetaById]);
+
+  // Dynamic timeline tracks: one prediction track per active/triggered rule, plus GT track at the bottom.
+  const dynamicRuleTracks = useMemo(() => {
+    const baseIds = gtRuleOptions.filter((o) => o.value !== "alert").map((o) => o.value);
+    const scopedIds =
+      ruleFilter === "all" ? baseIds : baseIds.filter((rid) => rid === ruleFilter);
+    const finalIds = scopedIds.length > 0 ? scopedIds : [ruleFilter];
+    return finalIds.map((ruleId) => {
+      const appearance = getRuleAppearance(ruleId, ruleMetaById[ruleId]?.name);
+      const events = visibleEvents.filter((ev) => resolveEventRuleId(ev) === ruleId);
+      return { ruleId, appearance, events };
+    });
+  }, [gtRuleOptions, ruleFilter, visibleEvents, ruleMetaById]);
+
+  const sortedTimelineGtEvents = useMemo(() => {
+    // Render longer GT intervals underneath shorter/instant GTs so stacked GTs stay clickable/visible.
+    return [...visibleGtEvents].sort(
+      (a, b) => (b.end_sec - b.start_sec) - (a.end_sec - a.start_sec)
+    );
+  }, [visibleGtEvents]);
 
   useEffect(() => {
     if (gtRuleOptions.length > 0 && !gtRuleOptions.some((o) => o.value === gtRuleLabel)) {
       setGtRuleLabel(gtRuleOptions[0].value);
     }
-  }, [gtRuleOptions, gtRuleLabel]);
+    if (
+      ruleFilter !== "all" &&
+      !gtRuleOptions.some((o) => o.value !== "alert" && o.value === ruleFilter)
+    ) {
+      setRuleFilter("all");
+    }
+  }, [gtRuleOptions, gtRuleLabel, ruleFilter]);
 
   const handleMarkGtBoundary = async (kind: "in" | "out" | "instant") => {
     if (!currentVideoId) return;
@@ -1146,7 +1282,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                 {gtRuleOptions
                   .filter((o) => o.value !== "alert")
                   .map((opt) => {
-                    const app = getRuleAppearance(opt.value);
+                    const app = getRuleAppearance(opt.value, ruleMetaById[opt.value]?.name);
                     const active = ruleFilter === opt.value;
                     return (
                       <button
@@ -1173,24 +1309,24 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                 <div className="flex flex-1 flex-col gap-2 overflow-hidden">
                   {/* Rule type selector so ROI & Line Crossing GTs can coexist */}
                   <div className="flex flex-wrap items-center gap-1">
-                    {gtRuleOptions.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setGtRuleLabel(opt.value)}
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                          gtRuleLabel === opt.value
-                            ? opt.value === "builtin.line_crossing"
-                              ? "bg-amber-500 text-white"
-                              : opt.value === "builtin.roi_zone"
-                              ? "bg-violet-600 text-white"
-                              : "bg-zinc-900 text-white"
-                            : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
-                        }`}
-                      >
-                        標記：{opt.title}
-                      </button>
-                    ))}
+                    {gtRuleOptions.map((opt) => {
+                      const active = gtRuleLabel === opt.value;
+                      const app = getRuleAppearance(opt.value, ruleMetaById[opt.value]?.name);
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setGtRuleLabel(opt.value)}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                            active
+                              ? `${app.dotClass} text-white`
+                              : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                          }`}
+                        >
+                          標記：{opt.title}
+                        </button>
+                      );
+                    })}
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
                     <button
@@ -1239,7 +1375,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     {visibleGtEvents.map((g, gi) => {
                       const isFn = evaluation?.fn_gt_ids?.includes(g.id);
                       const md = matchByGtId[g.id];
-                      const app = getRuleAppearance(g.label || "alert");
+                      const app = getRuleAppearance(g.label || "alert", ruleMetaById[g.label || ""]?.name);
                       return (
                         <div
                           key={g.id}
@@ -1315,7 +1451,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
                     const md = matchByPredId[ev.id];
                     const rid = resolveEventRuleId(ev);
-                    const app = getRuleAppearance(rid);
+                    const app = getRuleAppearance(rid, ruleMetaById[rid]?.name);
                     return (
                       <div
                         key={ev.id}
@@ -1546,114 +1682,205 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               )}
             </div>
 
-            {/* Multi-Rule Swimlane Timeline + Tactile Controls */}
+            {/* Dynamic Multi-Rule Swimlane Timeline + Tactile Controls */}
             <div className="studio-panel p-3.5">
-              <div className="mb-1.5 flex items-center justify-between text-[10px] text-zinc-500">
-                <div className="flex items-center gap-3 font-medium">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-violet-600" />
-                    <span>軌道1：ROI 停留</span>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 font-semibold text-zinc-700">
+                    <span>動態 {dynamicRuleTracks.length + 1} 軌時間軸</span>
+                    <span className="font-mono text-zinc-500">
+                      ({dynamicRuleTracks.length} 規則 + 1 GT)
+                    </span>
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-full bg-amber-500" />
-                    <span>軌道2：人流越線</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-sm bg-emerald-600" />
-                    <span>軌道3：GT 真實標註（紅框＝FN/FP）</span>
+                  {ruleFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setRuleFilter("all")}
+                      className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                      title="點擊還原顯示全部規則軌道"
+                    >
+                      <span>
+                        僅看：{getRuleAppearance(ruleFilter, ruleMetaById[ruleFilter]?.name).shortLabel}
+                      </span>
+                      <span>✕ 顯示全部</span>
+                    </button>
+                  )}
+                  <span className="hidden items-center gap-1 text-zinc-400 sm:inline-flex">
+                    <span>紅框＝FP/FN · 點擊左側軌名可篩選</span>
                   </span>
                 </div>
                 <span className="font-mono">點擊時間軌任一處可跳轉</span>
               </div>
 
-              <div
-                onClick={(e) => {
-                  if (!duration) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                  seekTo(ratio * duration);
-                }}
-                className="relative mb-3 space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-100/90 p-1.5 cursor-pointer"
-                title="紫色＝ROI 停留 · 橘色＝人流越線 · 下排為對應 GT，點擊可跳轉時間"
-              >
-                {/* Lane 1: ROI & duration predictions */}
-                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/80">
-                  {duration > 0 &&
-                    sortedEvents
-                      .filter((ev) => resolveEventRuleId(ev) !== "builtin.line_crossing")
-                      .map((ev) => {
-                        const leftPct = (ev.start_sec / duration) * 100;
-                        const widthPct = Math.max(1.2, ((ev.end_sec - ev.start_sec) / duration) * 100);
-                        const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
-                        const md = matchByPredId[ev.id];
-                        const app = getRuleAppearance(resolveEventRuleId(ev));
-                        return (
-                          <div
-                            key={ev.id}
-                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                            title={`${app.shortLabel} (${ev.start_sec.toFixed(1)}s~${ev.end_sec.toFixed(1)}s) ${
-                              md ? `✓ TP (tIoU=${md.tiou.toFixed(2)})` : isFp ? "✗ FP (未達 tIoU)" : ""
-                            }`}
-                            className={`absolute inset-y-0 rounded-full ${app.barClass} ${
-                              isFp ? "opacity-55 ring-1 ring-rose-500" : "opacity-95"
-                            }`}
+              <div className="mb-3 flex items-stretch rounded-xl border border-zinc-200/80 bg-zinc-100/90 px-2.5">
+                {/* Left fixed-height labels aligned 1:1 with right swimlanes */}
+                <div className="w-36 shrink-0 select-none space-y-1.5 border-r border-zinc-200/70 py-1.5 pr-2.5 sm:w-44">
+                  {dynamicRuleTracks.map((track, trackIdx) => {
+                    const isFiltered = ruleFilter === track.ruleId;
+                    return (
+                      <button
+                        key={track.ruleId}
+                        type="button"
+                        onClick={() =>
+                          setRuleFilter((prev) => (prev === track.ruleId ? "all" : track.ruleId))
+                        }
+                        title={`${track.appearance.shortLabel} (${track.ruleId}) — 點擊${
+                          isFiltered ? "還原全部軌道" : "單獨檢視此規則"
+                        }`}
+                        className={`flex h-4 w-full items-center justify-between gap-1.5 rounded px-1 text-left text-[10px] transition ${
+                          isFiltered
+                            ? "bg-white font-semibold text-zinc-950 shadow-sm ring-1 ring-zinc-300"
+                            : "font-medium text-zinc-700 hover:bg-white/70"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${track.appearance.dotClass}`}
                           />
-                        );
-                      })}
-                </div>
-
-                {/* Lane 2: Line crossing point predictions */}
-                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/80">
-                  {duration > 0 &&
-                    sortedEvents
-                      .filter((ev) => resolveEventRuleId(ev) === "builtin.line_crossing")
-                      .map((ev) => {
-                        const leftPct = (ev.start_sec / duration) * 100;
-                        const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
-                        return (
-                          <div
-                            key={ev.id}
-                            style={{ left: `${leftPct}%`, width: "6px", transform: "translateX(-3px)" }}
-                            title={`人流越線 (${ev.start_sec.toFixed(1)}s): ${ev.message} ${
-                              isFp ? "✗ FP" : evaluation ? "✓ TP" : ""
-                            }`}
-                            className={`absolute inset-y-0 rounded-sm bg-amber-500 ${
-                              isFp ? "opacity-55 ring-1 ring-rose-600" : "opacity-95"
-                            }`}
-                          />
-                        );
-                      })}
-                </div>
-
-                {/* Lane 3: Ground Truth annotations (color-matched by rule label) */}
-                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/70">
-                  {duration > 0 &&
-                    gtEvents.map((g) => {
-                      const leftPct = (g.start_sec / duration) * 100;
-                      const widthPct = Math.max(1.4, ((g.end_sec - g.start_sec) / duration) * 100);
-                      const isFn = evaluation?.fn_gt_ids?.includes(g.id);
-                      const md = matchByGtId[g.id];
-                      const app = getRuleAppearance(g.label || "alert");
-                      return (
-                        <div
-                          key={g.id}
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`GT [${app.shortLabel}] ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s ${
-                            isFn ? "✗ FN 漏報" : md ? `✓ TP (${md.tiou.toFixed(2)})` : ""
+                          <span className="truncate">
+                            軌道{trackIdx + 1}：{track.appearance.shortLabel}
+                          </span>
+                        </span>
+                        <span
+                          className={`shrink-0 font-mono text-[9px] tabular-nums ${
+                            track.events.length > 0 ? "text-zinc-600" : "text-zinc-400"
                           }`}
-                          className={`absolute inset-y-0 rounded-full ${app.barClass} ${
-                            isFn ? "opacity-45 ring-2 ring-rose-500" : "opacity-90"
-                          }`}
-                        />
-                      );
-                    })}
+                        >
+                          {track.events.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  <div
+                    className="flex h-4 w-full items-center justify-between gap-1.5 px-1 text-[10px] font-medium text-zinc-600"
+                    title="GT 真實標註對照（紅框＝FN 漏報 · 顏色對應上方規則）"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="h-2 w-2 shrink-0 rounded-sm bg-emerald-600" />
+                      <span className="truncate">
+                        軌道{dynamicRuleTracks.length + 1}：GT 真實標註
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 font-mono text-[9px] tabular-nums ${
+                        visibleGtEvents.length > 0 ? "text-zinc-600" : "text-zinc-400"
+                      }`}
+                    >
+                      {visibleGtEvents.length}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Vertical Playhead */}
-                <div
-                  style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-zinc-900 shadow"
-                />
+                {/* Right clickable timeline tracks (no inner horizontal padding so 0..100% aligns with click rect) */}
+                <div className="flex-1 pl-2.5">
+                  <div
+                    onClick={(e) => {
+                      if (!duration) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      seekTo(ratio * duration);
+                    }}
+                    className="relative w-full cursor-pointer space-y-1.5 py-1.5"
+                    title="點擊時間軌任一處可跳轉時間"
+                  >
+                    {dynamicRuleTracks.map((track) => (
+                      <div key={track.ruleId} className="flex h-4 items-center">
+                        <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-zinc-200/80">
+                          {duration > 0 &&
+                            track.events.map((ev) => {
+                              const leftPct = (ev.start_sec / duration) * 100;
+                              const isPointEvent =
+                                track.ruleId === "builtin.line_crossing" ||
+                                ev.end_sec - ev.start_sec < 0.15;
+                              const isTp = evaluation?.tp_pred_ids?.includes(ev.id);
+                              const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
+                              const md = matchByPredId[ev.id];
+                              const timeLabel = isPointEvent
+                                ? `${ev.start_sec.toFixed(1)}s`
+                                : `${ev.start_sec.toFixed(1)}s~${ev.end_sec.toFixed(1)}s`;
+                              const evalLabel = md
+                                ? md.method === "spotting"
+                                  ? "✓ TP"
+                                  : `✓ TP (tIoU=${md.tiou.toFixed(2)})`
+                                : isTp
+                                ? "✓ TP"
+                                : isFp
+                                ? isPointEvent
+                                  ? "✗ FP"
+                                  : "✗ FP (未達 tIoU)"
+                                : "";
+
+                              return (
+                                <div
+                                  key={ev.id}
+                                  style={
+                                    isPointEvent
+                                      ? { left: `${leftPct}%`, width: "6px", transform: "translateX(-3px)" }
+                                      : {
+                                          left: `${leftPct}%`,
+                                          width: `${Math.max(
+                                            1.2,
+                                            ((ev.end_sec - ev.start_sec) / duration) * 100
+                                          )}%`,
+                                        }
+                                  }
+                                  title={`${track.appearance.shortLabel} (${timeLabel}): ${ev.message} ${evalLabel}`}
+                                  className={`absolute inset-y-0 ${
+                                    isPointEvent ? "rounded-sm" : "rounded-full"
+                                  } ${track.appearance.barClass} ${
+                                    isFp ? "opacity-55 ring-1 ring-rose-600" : "opacity-95"
+                                  }`}
+                                />
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Ground Truth annotations (color-matched by rule label) */}
+                    <div className="flex h-4 items-center">
+                      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-zinc-200/70">
+                        {duration > 0 &&
+                          sortedTimelineGtEvents.map((g, gi) => {
+                            const leftPct = (g.start_sec / duration) * 100;
+                            const widthPct = Math.max(
+                              1.4,
+                              ((g.end_sec - g.start_sec) / duration) * 100
+                            );
+                            const isFn = evaluation?.fn_gt_ids?.includes(g.id);
+                            const md = matchByGtId[g.id];
+                            const app = getRuleAppearance(
+                              g.label || "alert",
+                              ruleMetaById[g.label || ""]?.name
+                            );
+                            return (
+                              <div
+                                key={g.id}
+                                style={{
+                                  left: `${leftPct}%`,
+                                  width: `${widthPct}%`,
+                                  zIndex: gi + 1,
+                                }}
+                                title={`GT [${app.shortLabel}] ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(
+                                  1
+                                )}s ${isFn ? "✗ FN 漏報" : md ? `✓ TP (${md.tiou.toFixed(2)})` : ""}`}
+                                className={`absolute inset-y-0 rounded-full ${app.barClass} ${
+                                  isFn ? "opacity-45 ring-2 ring-rose-500" : "opacity-90"
+                                }`}
+                              />
+                            );
+                          })}
+                      </div>
+                    </div>
+
+                    {/* Vertical Playhead */}
+                    <div
+                      style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
+                      className="pointer-events-none absolute inset-y-1 z-20 w-0.5 bg-zinc-900 shadow"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
