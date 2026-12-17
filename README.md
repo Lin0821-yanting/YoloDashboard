@@ -1,4 +1,4 @@
-# YoloDashboard Studio (`v0.7.1`)
+# YoloDashboard Studio (`v0.7.2`)
 
 > YOLO 推論快取與規則邏輯除錯、量化評估與結果檢閱平台（[規格與開發書](專案開發書.md) · [架構決策](docs/DECISIONS.md) · [分工與數據報告](docs/WBS_AND_REPORT.md) · [實際測試流程](docs/TESTING_GUIDE.md) · [變更紀錄](CHANGELOG.md)）。
 

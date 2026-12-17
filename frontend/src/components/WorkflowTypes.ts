@@ -34,3 +34,30 @@ export type PaletteBlock =
       desc: string;
       source: "builtin" | "custom";
     };
+
+export type ImageWorkflowNodeKind = "input" | "preprocess" | "model";
+
+export type ImagePaletteBlock =
+  | {
+      category: "input";
+      mediaTab: "images" | "video";
+      presetUri?: string;
+      label: string;
+      desc: string;
+    }
+  | {
+      category: "preprocess";
+      op: string;
+      label: string;
+      desc: string;
+    }
+  | {
+      category: "model";
+      mode: "preset" | "custom";
+      family?: string;
+      task?: "det" | "seg";
+      size?: string;
+      modelPath?: string;
+      label: string;
+      desc: string;
+    };
