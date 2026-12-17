@@ -1,7 +1,7 @@
 from pathlib import Path
 
 APP_NAME = "YoloDashboard"
-APP_VERSION = "0.11.1"
+APP_VERSION = "0.11.2"
 
 # Project root: c:\Users\a0905\vibe-coding\YoloDashboard
 BASE_DIR = Path(__file__).resolve().parent.parent.parent

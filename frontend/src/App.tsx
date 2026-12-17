@@ -42,7 +42,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(initRun);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(initRun);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(initVideo);
-  const [appVersion, setAppVersion] = useState("0.11.1");
+  const [appVersion, setAppVersion] = useState("0.11.2");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
 

@@ -284,14 +284,15 @@ export const DatasetStudio: React.FC = () => {
   const fittedSize = useMemo(() => {
     const iw = currentItem?.width || 640;
     const ih = currentItem?.height || 480;
-    const maxW = Math.max(120, stageBounds.w - 28);
-    const maxH = Math.max(120, stageBounds.h - 28);
+    const pad = canvasExpanded ? 8 : 12;
+    const maxW = Math.max(120, stageBounds.w - pad);
+    const maxH = Math.max(120, stageBounds.h - pad);
     const scale = Math.min(maxW / iw, maxH / ih);
     return {
       w: Math.max(100, Math.floor(iw * scale)),
       h: Math.max(80, Math.floor(ih * scale)),
     };
-  }, [currentItem?.width, currentItem?.height, stageBounds]);
+  }, [currentItem?.width, currentItem?.height, stageBounds, canvasExpanded]);
 
   const displaySize = useMemo(
     () => ({
@@ -384,8 +385,12 @@ export const DatasetStudio: React.FC = () => {
         e.preventDefault();
         handleDeleteBox(selectedBoxId);
       } else if (e.key === "Escape") {
-        setDragState(null);
-        setSelectedBoxId(null);
+        if (dragStateRef.current || selectedBoxId) {
+          setDragState(null);
+          setSelectedBoxId(null);
+        } else if (canvasExpanded) {
+          setCanvasExpanded(false);
+        }
       } else if (e.key.toLowerCase() === "c") {
         e.preventDefault();
         handleCopyPreviousBoxes();
@@ -409,6 +414,7 @@ export const DatasetStudio: React.FC = () => {
     createOpen,
     frameModalOpen,
     splitModalOpen,
+    canvasExpanded,
     navigateItem,
     selectedBoxId,
     handleDeleteBox,
@@ -772,26 +778,26 @@ export const DatasetStudio: React.FC = () => {
   );
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-hidden px-4 py-3.5" translate="no">
+    <div className="flex h-full flex-col gap-2.5 overflow-hidden px-3.5 py-3" translate="no">
       {/* Top Studio Action Bar */}
-      <div className="studio-panel flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-200/80">
+      <div className="studio-panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-50 text-amber-600 ring-1 ring-amber-200/80">
               <Database className="h-3.5 w-3.5" />
             </span>
-            <span className="text-xs font-extrabold text-slate-900">YOLO 資料集標註工作台</span>
+            <span className="text-xs font-extrabold text-slate-900">資料集標註</span>
           </div>
 
           <select
             value={selectedDatasetId || ""}
             onChange={(e) => setSelectedDatasetId(e.target.value || null)}
-            className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800"
+            className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-zinc-800"
           >
             {datasets.length === 0 && <option value="">尚無資料集（請先建立）</option>}
             {datasets.map((ds) => (
               <option key={ds.id} value={ds.id}>
-                {ds.name} · {ds.item_count} 張 / {ds.box_count} 框
+                {ds.name} ({ds.item_count} 張 / {ds.box_count} 框)
               </option>
             ))}
           </select>
@@ -799,10 +805,10 @@ export const DatasetStudio: React.FC = () => {
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-slate-800"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新增資料集</span>
+            <Plus className="h-3 w-3" />
+            <span>新增</span>
           </button>
 
           {currentDataset && (
@@ -810,7 +816,7 @@ export const DatasetStudio: React.FC = () => {
               type="button"
               onClick={handleDeleteDataset}
               title="刪除此資料集與磁碟圖片"
-              className="rounded-full border border-zinc-200 bg-white p-1.5 text-zinc-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+              className="rounded-full border border-zinc-200 bg-white p-1 text-zinc-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -819,11 +825,9 @@ export const DatasetStudio: React.FC = () => {
 
         {/* Telemetry + Custom Split + Export */}
         {currentDataset && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-zinc-700">
-              已標 {currentDataset.labeled_count}/{currentDataset.item_count} · 總框{" "}
-              {currentDataset.box_count} · T{currentDataset.train_count}/V{currentDataset.val_count}
-              /Te{currentDataset.test_count}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-zinc-600">
+              已標 {currentDataset.labeled_count}/{currentDataset.item_count} · {currentDataset.box_count} 框 · T{currentDataset.train_count}/V{currentDataset.val_count}/Te{currentDataset.test_count}
             </span>
 
             <button
@@ -831,19 +835,19 @@ export const DatasetStudio: React.FC = () => {
               onClick={() => setSplitModalOpen(true)}
               disabled={items.length === 0}
               title="自訂 Train / Val / Test 資料集比例並重新分配"
-              className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50/90 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-40"
             >
-              <Scissors className="h-3.5 w-3.5 text-amber-600" />
-              <span>自訂切分 Train / Val / Test</span>
+              <Scissors className="h-3 w-3 text-amber-600" />
+              <span>切分比例</span>
             </button>
 
             <a
               href={api.exportDatasetYoloUrl(currentDataset.id)}
               download
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm transition hover:bg-emerald-700"
               title="匯出標準 YOLO 訓練格式 ZIP（images/ + labels/ + data.yaml + classes.txt）"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3" />
               <span>匯出 YOLO ZIP</span>
             </a>
           </div>
@@ -899,14 +903,14 @@ export const DatasetStudio: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-          {/* Left Column (3 cols, hidden in expanded mode): Import + Image Queue */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-[224px_minmax(0,1fr)_248px]">
+          {/* Left Column (224px, hidden in fullscreen mode): Import + Image Queue */}
           {!canvasExpanded && (
-            <div className="studio-panel flex min-h-0 flex-col overflow-hidden p-3 lg:col-span-3">
-              <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 pb-2.5">
-                <label className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-2.5 py-2 text-[11px] font-bold text-white transition hover:bg-blue-700">
+            <div className="studio-panel flex min-h-0 flex-col overflow-hidden p-2.5">
+              <div className="flex gap-1.5 border-b border-zinc-100 pb-2">
+                <label className="flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-xl bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white transition hover:bg-blue-700">
                   <Upload className="h-3.5 w-3.5" />
-                  <span>上傳多張圖片</span>
+                  <span>上傳圖片</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -921,10 +925,10 @@ export const DatasetStudio: React.FC = () => {
                 <button
                   type="button"
                   onClick={openFrameExtractor}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-[11px] font-bold text-zinc-800 transition hover:bg-zinc-50"
+                  className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-bold text-zinc-800 transition hover:bg-zinc-50"
                 >
                   <Film className="h-3.5 w-3.5 text-indigo-600" />
-                  <span>從影片擷取影格</span>
+                  <span>擷取影格</span>
                 </button>
               </div>
 
@@ -1021,242 +1025,411 @@ export const DatasetStudio: React.FC = () => {
             </div>
           )}
 
-          {/* Center Column (6 cols normally, full 12 cols when canvasExpanded): Interactive BBox Canvas */}
+          {/* Center Canvas Workspace (Normal inline pane OR Fullscreen fixed 100vw×100vh lightbox) */}
           <div
-            className={`studio-panel flex min-h-0 flex-col overflow-hidden p-3 ${
-              canvasExpanded ? "lg:col-span-12" : "lg:col-span-6"
-            }`}
+            className={
+              canvasExpanded
+                ? "fixed inset-0 z-50 flex flex-col bg-[#070A10] p-2.5 sm:p-3 text-slate-100"
+                : "studio-panel flex min-h-0 min-w-0 flex-col overflow-hidden p-2.5"
+            }
           >
-            {/* Canvas Top Controls */}
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setToolMode("draw")}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                    toolMode === "draw"
-                      ? "bg-slate-900 text-white"
-                      : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                  }`}
-                  title="畫框模式 [W]"
-                >
-                  <Square className="h-3 w-3" />
-                  <span>畫框 [W]</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setToolMode("select")}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                    toolMode === "select"
-                      ? "bg-slate-900 text-white"
-                      : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                  }`}
-                  title="選取 / 移動 / 縮放模式 [V]"
-                >
-                  <MousePointer className="h-3 w-3" />
-                  <span>調整 [V]</span>
-                </button>
-
-                {/* Zoom Controls */}
-                <div className="flex items-center rounded-full border border-zinc-200 bg-white p-0.5 text-[10px] font-bold text-zinc-700">
+            {canvasExpanded ? (
+              /* Fullscreen Dark Optical HUD Header (single streamlined row) */
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/95 px-3 py-1.5 shadow-lg">
+                <div className="flex min-w-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setZoomScale((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-                    disabled={!currentItem || zoomScale <= 0.5}
-                    className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
-                    title="縮小畫面"
+                    onClick={() => setCanvasExpanded(false)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm transition hover:bg-blue-500"
+                    title="退出全螢幕標註 [F / Esc]"
                   >
-                    <ZoomOut className="h-3 w-3" />
+                    <Minimize2 className="h-3 w-3" />
+                    <span>退出全螢幕 [F]</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoomScale(1)}
-                    disabled={!currentItem}
-                    className="px-1.5 font-mono text-[10px] hover:text-blue-600"
-                    title="重設為適應視窗大小 (100%)"
-                  >
-                    {Math.round(zoomScale * 100)}%
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setZoomScale((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
-                    disabled={!currentItem || zoomScale >= 3.5}
-                    className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
-                    title="放大畫面細節"
-                  >
-                    <ZoomIn className="h-3 w-3" />
-                  </button>
+                  {currentItem && (
+                    <span className="hidden truncate font-mono text-[11px] text-slate-300 md:inline">
+                      {currentItem.filename} ({currentItem.width}×{currentItem.height})
+                    </span>
+                  )}
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateItem(-1)}
+                      disabled={filteredItems.length <= 1}
+                      className="rounded-full border border-white/15 bg-white/5 p-1 text-slate-200 hover:bg-white/15 disabled:opacity-40"
+                      title="上一張 [←]"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono text-[10.5px] text-slate-300">
+                      {currentFilteredIdx >= 0
+                        ? `${currentFilteredIdx + 1}/${filteredItems.length}`
+                        : "0/0"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigateItem(1)}
+                      disabled={filteredItems.length <= 1}
+                      className="rounded-full border border-white/15 bg-white/5 p-1 text-slate-200 hover:bg-white/15 disabled:opacity-40"
+                      title="下一張 [→]"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Expand Annotation Canvas Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setCanvasExpanded((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
-                    canvasExpanded
-                      ? "border-blue-500 bg-blue-600 text-white shadow-sm hover:bg-blue-700"
-                      : "border-blue-200 bg-blue-50/90 text-blue-700 hover:bg-blue-100"
-                  }`}
-                  title="切換放大標記工作區域 [F]"
-                >
-                  {canvasExpanded ? (
-                    <>
-                      <Minimize2 className="h-3 w-3" />
-                      <span>還原三欄 [F]</span>
-                    </>
-                  ) : (
-                    <>
+                {/* Center Class Brush Pills */}
+                <div className="flex flex-wrap items-center gap-1">
+                  {currentDataset.classes.map((cname, cid) => {
+                    const st = getClassStyle(cid);
+                    const active = activeClassId === cid;
+                    return (
+                      <button
+                        key={`${cid}-${cname}`}
+                        type="button"
+                        onClick={() => setActiveClassId(cid)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold transition ${
+                          active
+                            ? "border-blue-400 bg-white text-slate-900 shadow-sm"
+                            : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/15"
+                        }`}
+                        title={`快捷鍵 [${cid + 1}]`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${st.dotClass}`} />
+                        <span className="font-mono opacity-65">{cid}:</span>
+                        <span>{cname}</span>
+                      </button>
+                    );
+                  })}
+                  {selectedBox && currentItem && (
+                    <select
+                      value={selectedBox.class_id}
+                      onChange={(e) => {
+                        const cid = Number(e.target.value);
+                        const next = draftBoxesRef.current.map((b) =>
+                          b.id === selectedBox.id
+                            ? { ...b, class_id: cid, source: "manual" as const }
+                            : b
+                        );
+                        draftBoxesRef.current = next;
+                        setDraftBoxes(next);
+                        persistItemChanges(currentItem.id, next);
+                      }}
+                      title="修改目前選取框的類別"
+                      className="ml-1 rounded-full border border-blue-400/50 bg-slate-800 px-2 py-0.5 text-[10.5px] font-semibold text-blue-200 outline-none"
+                    >
+                      {currentDataset.classes.map((cname, cid) => (
+                        <option key={cid} value={cid}>
+                          改類→ {cid}: {cname}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {/* Right Controls */}
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center rounded-full border border-white/15 bg-white/5 p-0.5 text-[10.5px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setToolMode("draw")}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                        toolMode === "draw" ? "bg-white text-slate-900" : "text-slate-300"
+                      }`}
+                    >
+                      <Square className="h-3 w-3" />
+                      <span>畫框</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setToolMode("select")}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                        toolMode === "select" ? "bg-white text-slate-900" : "text-slate-300"
+                      }`}
+                    >
+                      <MousePointer className="h-3 w-3" />
+                      <span>調整</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center rounded-full border border-white/15 bg-white/5 p-0.5 text-[10px] font-bold text-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setZoomScale((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                      disabled={!currentItem || zoomScale <= 0.5}
+                      className="rounded-full p-1 hover:bg-white/10 disabled:opacity-40"
+                    >
+                      <ZoomOut className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoomScale(1)}
+                      className="px-1.5 font-mono text-[10px]"
+                    >
+                      {Math.round(zoomScale * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setZoomScale((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
+                      disabled={!currentItem || zoomScale >= 3.5}
+                      className="rounded-full p-1 hover:bg-white/10 disabled:opacity-40"
+                    >
+                      <ZoomIn className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  {currentItem && (
+                    <div className="hidden items-center rounded-full border border-white/15 bg-white/5 p-0.5 text-[10px] font-bold sm:flex">
+                      {(["train", "val", "test"] as const).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => persistItemChanges(currentItem.id, draftBoxes, sp)}
+                          className={`rounded-full px-2 py-0.5 uppercase transition ${
+                            currentItem.split === sp
+                              ? sp === "val"
+                                ? "bg-amber-500 text-white"
+                                : sp === "test"
+                                ? "bg-emerald-600 text-white"
+                                : "bg-white text-slate-900"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {sp}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCopyPreviousBoxes}
+                    disabled={!currentItem || filteredItems.length <= 1}
+                    title="複製上一張圖片的標註框 [C]"
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-1 text-[10.5px] font-semibold text-slate-200 hover:bg-white/15 disabled:opacity-40"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>沿用</span>
+                  </button>
+                  {selectedBox && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBox(selectedBox.id)}
+                      title="刪除目前選取框 [Delete]"
+                      className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-1 text-[10.5px] font-semibold text-rose-300 ring-1 ring-rose-400/40 hover:bg-rose-500/35"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>刪框</span>
+                    </button>
+                  )}
+                  {savingStatus !== "idle" && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-400">
+                      <Check className="h-3 w-3" />
+                      {savingStatus === "saving" ? "存..." : "已存"}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* Normal Inline Mode: 2 Structured Slim Rows (no orphan wrap) */
+              <div className="mb-2 space-y-1.5 border-b border-zinc-100 pb-2">
+                {/* Row 1: Mode + Zoom + Batch Box Ops + Fullscreen CTA */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center rounded-full border border-zinc-200 bg-zinc-100/80 p-0.5 text-[10.5px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setToolMode("draw")}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 transition ${
+                          toolMode === "draw"
+                            ? "bg-slate-900 text-white shadow-sm"
+                            : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                        title="畫框模式 [W]"
+                      >
+                        <Square className="h-3 w-3" />
+                        <span>畫框</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setToolMode("select")}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 transition ${
+                          toolMode === "select"
+                            ? "bg-slate-900 text-white shadow-sm"
+                            : "text-zinc-600 hover:text-zinc-900"
+                        }`}
+                        title="選取與調整模式 [V]"
+                      >
+                        <MousePointer className="h-3 w-3" />
+                        <span>調整</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center rounded-full border border-zinc-200 bg-white p-0.5 text-[10px] font-bold text-zinc-700">
+                      <button
+                        type="button"
+                        onClick={() => setZoomScale((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                        disabled={!currentItem || zoomScale <= 0.5}
+                        className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
+                        title="縮小畫面"
+                      >
+                        <ZoomOut className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomScale(1)}
+                        disabled={!currentItem}
+                        className="px-1.5 font-mono text-[10px] hover:text-blue-600"
+                        title="重設為適應視窗大小 (100%)"
+                      >
+                        {Math.round(zoomScale * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomScale((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
+                        disabled={!currentItem || zoomScale >= 3.5}
+                        className="rounded-full p-1 hover:bg-zinc-100 disabled:opacity-40"
+                        title="放大細節"
+                      >
+                        <ZoomIn className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyPreviousBoxes}
+                      disabled={!currentItem || filteredItems.length <= 1}
+                      title="複製上一張圖片的標註框 [C]"
+                      className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>沿用前張</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!currentItem || draftBoxes.length === 0) return;
+                        draftBoxesRef.current = [];
+                        setDraftBoxes([]);
+                        setSelectedBoxId(null);
+                        persistItemChanges(currentItem.id, []);
+                      }}
+                      disabled={!currentItem || draftBoxes.length === 0}
+                      className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                    >
+                      清空
+                    </button>
+                    {selectedBox && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteBox(selectedBox.id)}
+                        title="刪除目前選取框 [Delete]"
+                        className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-1 text-[10.5px] font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>刪框</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {savingStatus !== "idle" && (
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-600">
+                        <Check className="h-3 w-3" />
+                        {savingStatus === "saving" ? "儲存中" : "已存"}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCanvasExpanded(true)}
+                      className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-3 py-1 text-[11px] font-bold text-white shadow-sm transition hover:bg-blue-700"
+                      title="切換全螢幕大畫布標註模式 [F]"
+                    >
                       <Maximize2 className="h-3 w-3" />
                       <span>放大標記區 [F]</span>
-                    </>
-                  )}
-                </button>
-
-                {currentItem && (
-                  <div className="flex items-center rounded-full border border-zinc-200 bg-zinc-50 p-0.5 text-[10px] font-bold">
-                    {(["train", "val", "test"] as const).map((sp) => (
-                      <button
-                        key={sp}
-                        type="button"
-                        onClick={() => persistItemChanges(currentItem.id, draftBoxes, sp)}
-                        className={`rounded-full px-2 py-0.5 uppercase transition ${
-                          currentItem.split === sp
-                            ? sp === "val"
-                              ? "bg-amber-500 text-white"
-                              : sp === "test"
-                              ? "bg-emerald-600 text-white"
-                              : "bg-slate-900 text-white"
-                            : "text-zinc-500 hover:text-zinc-800"
-                        }`}
-                      >
-                        {sp}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {savingStatus !== "idle" && (
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-600">
-                    <Check className="h-3 w-3" />
-                    {savingStatus === "saving" ? "儲存中..." : "已自動儲存"}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={handleCopyPreviousBoxes}
-                  disabled={!currentItem || filteredItems.length <= 1}
-                  title="複製上一張圖片的標註框 [C]"
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-                >
-                  <Copy className="h-3 w-3" />
-                  <span>沿用前張框</span>
-                </button>
-                {selectedBox && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteBox(selectedBox.id)}
-                    title="刪除目前選取框 [Delete]"
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>刪選取框</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!currentItem || draftBoxes.length === 0) return;
-                    draftBoxesRef.current = [];
-                    setDraftBoxes([]);
-                    setSelectedBoxId(null);
-                    persistItemChanges(currentItem.id, []);
-                  }}
-                  disabled={!currentItem || draftBoxes.length === 0}
-                  className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
-                >
-                  清空本張
-                </button>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => navigateItem(-1)}
-                    disabled={filteredItems.length <= 1}
-                    className="rounded-full border border-zinc-200 bg-white p-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-                    title="上一張 [←]"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="font-mono text-[10px] text-zinc-500">
-                    {currentFilteredIdx >= 0
-                      ? `${currentFilteredIdx + 1}/${filteredItems.length}`
-                      : "0/0"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => navigateItem(1)}
-                    disabled={filteredItems.length <= 1}
-                    className="rounded-full border border-zinc-200 bg-white p-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-                    title="下一張 [→]"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Active Class Quick Strip + Expanded Selected-Box Info */}
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="mr-1 text-[10px] font-bold text-zinc-400">目前畫筆類別：</span>
-                {currentDataset.classes.map((cname, cid) => {
-                  const st = getClassStyle(cid);
-                  const active = activeClassId === cid;
-                  return (
-                    <button
-                      key={`${cid}-${cname}`}
-                      type="button"
-                      onClick={() => setActiveClassId(cid)}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
-                        active
-                          ? "border-slate-900 bg-slate-900 text-white shadow-sm"
-                          : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                      }`}
-                      title={`快捷鍵 [${cid + 1}] 切換至此類別`}
-                    >
-                      <span className={`h-2 w-2 rounded-full ${st.dotClass}`} />
-                      <span className="font-mono opacity-60">{cid}:</span>
-                      <span>{cname}</span>
                     </button>
-                  );
-                })}
-              </div>
-              {canvasExpanded && selectedBox && currentItem && (
-                <div className="flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50/70 px-2.5 py-0.5 text-[10px]">
-                  <span className="font-bold text-blue-800">選取框類別：</span>
-                  <select
-                    value={selectedBox.class_id}
-                    onChange={(e) => {
-                      const cid = Number(e.target.value);
-                      const next = draftBoxesRef.current.map((b) =>
-                        b.id === selectedBox.id ? { ...b, class_id: cid, source: "manual" as const } : b
-                      );
-                      draftBoxesRef.current = next;
-                      setDraftBoxes(next);
-                      persistItemChanges(currentItem.id, next);
-                    }}
-                    className="rounded border border-blue-200 bg-white px-1.5 py-0.5 font-semibold text-zinc-800"
-                  >
-                    {currentDataset.classes.map((cname, cid) => (
-                      <option key={cid} value={cid}>
-                        {cid}: {cname}
-                      </option>
-                    ))}
-                  </select>
+                  </div>
                 </div>
-              )}
-            </div>
+
+                {/* Row 2: Active Class Brush Pills + Split Segment + Prev/Next */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="mr-0.5 text-[10px] font-bold text-zinc-400">畫筆：</span>
+                    {currentDataset.classes.map((cname, cid) => {
+                      const st = getClassStyle(cid);
+                      const active = activeClassId === cid;
+                      return (
+                        <button
+                          key={`${cid}-${cname}`}
+                          type="button"
+                          onClick={() => setActiveClassId(cid)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold transition ${
+                            active
+                              ? "border-slate-900 bg-slate-900 text-white shadow-sm"
+                              : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                          }`}
+                          title={`快捷鍵 [${cid + 1}] 切換至此類別`}
+                        >
+                          <span className={`h-2 w-2 rounded-full ${st.dotClass}`} />
+                          <span className="font-mono opacity-60">{cid}:</span>
+                          <span>{cname}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {currentItem && (
+                      <div className="flex items-center rounded-full border border-zinc-200 bg-zinc-100/70 p-0.5 text-[10px] font-bold">
+                        {(["train", "val", "test"] as const).map((sp) => (
+                          <button
+                            key={sp}
+                            type="button"
+                            onClick={() => persistItemChanges(currentItem.id, draftBoxes, sp)}
+                            className={`rounded-full px-2 py-0.5 uppercase transition ${
+                              currentItem.split === sp
+                                ? sp === "val"
+                                  ? "bg-amber-500 text-white"
+                                  : sp === "test"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-slate-900 text-white"
+                                : "text-zinc-500 hover:text-zinc-800"
+                            }`}
+                          >
+                            {sp}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => navigateItem(-1)}
+                        disabled={filteredItems.length <= 1}
+                        className="rounded-full border border-zinc-200 bg-white p-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                        title="上一張 [←]"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="font-mono text-[10px] text-zinc-500">
+                        {currentFilteredIdx >= 0
+                          ? `${currentFilteredIdx + 1}/${filteredItems.length}`
+                          : "0/0"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigateItem(1)}
+                        disabled={filteredItems.length <= 1}
+                        className="rounded-full border border-zinc-200 bg-white p-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                        title="下一張 [→]"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Interactive Viewfinder Dark Stage (scrollable when zoomed > 100%) */}
             <div
@@ -1269,17 +1442,13 @@ export const DatasetStudio: React.FC = () => {
                   Math.max(0.5, Math.min(3.5, Number((z + delta).toFixed(2))))
                 );
               }}
-              className="relative flex min-h-0 flex-1 overflow-auto rounded-2xl border border-slate-800/80 bg-[#0B0F17]"
+              className={`relative flex min-h-0 flex-1 overflow-auto rounded-2xl border ${
+                canvasExpanded
+                  ? "border-white/10 bg-[#05070B]"
+                  : "border-slate-800/80 bg-[#0B0F17]"
+              }`}
             >
-              <ViewfinderReticles
-                label={
-                  currentItem
-                    ? `${currentItem.filename} (${currentItem.width}×${currentItem.height}) · ${Math.round(
-                        zoomScale * 100
-                      )}%`
-                    : "NO MEDIA"
-                }
-              />
+              <ViewfinderReticles />
 
               {currentItem ? (
                 <div
@@ -1344,7 +1513,7 @@ export const DatasetStudio: React.FC = () => {
                       const labelText = `#${idx + 1} ${
                         currentDataset.classes[box.class_id] ?? box.class_id
                       }`;
-                      const labelY = y >= 20 ? y - 18 : y + 2;
+                      const labelY = y >= 18 ? y - 16 : y + 2;
 
                       return (
                         <g key={box.id}>
@@ -1363,16 +1532,16 @@ export const DatasetStudio: React.FC = () => {
                             <rect
                               x={x}
                               y={labelY}
-                              width={Math.min(displaySize.w - x, labelText.length * 7.2 + 12)}
-                              height={17}
-                              rx={4}
+                              width={Math.min(displaySize.w - x, Math.max(36, labelText.length * 6.3 + 10))}
+                              height={15}
+                              rx={3.5}
                               fill={st.hex}
                             />
                             <text
-                              x={x + 5}
-                              y={labelY + 12}
+                              x={x + 4}
+                              y={labelY + 10.5}
                               fill="#ffffff"
-                              fontSize={10.5}
+                              fontSize={10}
                               fontWeight={700}
                               fontFamily="ui-monospace, monospace"
                             >
@@ -1466,19 +1635,27 @@ export const DatasetStudio: React.FC = () => {
               )}
             </div>
 
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400">
-              <span>提示：畫完框後直接拖曳框四角或四邊白色控制點即可縮放 · Ctrl+滾輪縮放畫面</span>
-              <span className="font-mono">
-                ←/→ 換張 · F 放大畫布 · 1~9 切類 · Delete 刪框 · C 沿用前張
+            <div
+              className={`mt-1.5 flex items-center justify-between gap-2 text-[10px] ${
+                canvasExpanded ? "text-slate-400" : "text-zinc-400"
+              }`}
+            >
+              <span className="truncate font-mono">
+                {currentItem
+                  ? `${currentItem.filename} (${currentItem.width}×${currentItem.height})`
+                  : "拖拉四角/四邊縮放框線"}
+              </span>
+              <span className="hidden truncate font-mono sm:inline">
+                拖曳四角/四邊縮放 · Ctrl+滾輪縮放 · ←/→ 換張 · F {canvasExpanded ? "退出全螢幕" : "全螢幕"} · 1~9 切類 · Delete 刪框
               </span>
             </div>
           </div>
 
-          {/* Right Column (3 cols, hidden in expanded mode): Class Manager & Box Inspector */}
+          {/* Right Column (248px, hidden in fullscreen mode): Class Manager & Box Inspector */}
           {!canvasExpanded && (
-            <div className="flex min-h-0 flex-col gap-3 lg:col-span-3">
+            <div className="flex min-h-0 flex-col gap-2.5">
               {/* Class Manager */}
-              <div className="studio-panel flex flex-col p-3">
+              <div className="studio-panel flex flex-col p-2.5">
                 <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
                   <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
                     <Tag className="h-3.5 w-3.5 text-blue-600" />
