@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.10.0] - 2026-12-17
+### Changed
+- **Precision Optical Studio 視覺架構全面革新（介面層無膨脹純重構）**：
+  - **Floating Left Command Rail（`App.tsx`, `index.css`, `index.html`）**：捨棄傳統水平頂欄，改採「浮動左側光學指揮側欄」（編號 `00`～`04` 工作區＋深藍鈷光高亮指示＋GPU/CPU 算力遙測停駐卡＋RWD 行動端緊湊頂欄），基底換為暖灰白光學點陣微光畫布（`#F1F4F9`）。
+  - **Bento Studio 總覽中心（`StudioHomePage.tsx`）**：新增預設首頁工作台，一覽專案／批次／警報統計、四大功能入口卡片、7 大跨行業範本一鍵載入入口與最近執行批次捷徑。
+  - **Optical Spine 管線軌道與 Viewfinder HUD 視窗（`ProjectsPage.tsx`, `ImageStudio.tsx`, `ViewfinderReticles.tsx`, `ImageOutputStage.tsx`, `LiveStudio.tsx`, `RoiEditorPanel.tsx`, `BatchReviewCenter.tsx`）**：流程編輯器改採左側垂直光學主軸＋編號里程碑節點，所有影像／串流／ROI／檢閱黑箱畫布全面加上角落光學準星（`ViewfinderReticles`）與霧面深色狀態徽章，後端 API 與現有核心邏輯零破壞、零冗餘擴張。
+
 ## [v0.9.0] - 2026-12-17
 ### Changed
 - **跨行業易用性與全站 Studio Glass 視覺統一改版**：
