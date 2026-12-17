@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.6.0"
+        assert health["version"] == "0.7.0"
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 

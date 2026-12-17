@@ -1,5 +1,23 @@
 # Changelog
 
+## [v0.7.0] - 2026-12-17
+### Added
+- **視覺化 AI Workflow 流程編輯器 (`ProjectsPage` / `WorkflowPalette` / `WorkflowInspector`)**：
+  - 將「場景與規則」重構為三欄式極簡 Workflow Studio：左側提供「可用功能積木庫」（輸入來源、11 種 OpenCV 前處理濾鏡、ROI／越線標記、規則邏輯與自訂 `.py`），支援拖拉串接或點擊加入，右側僅聚焦顯示所選節點的參數微調與畫布。
+- **專案影片影像前處理管線 (`preprocess_ops`)**：
+  - 專案與執行快照新增 `preprocess_ops` 設定，共用心臟函式 `apply_image_pipeline` 於逐幀送入 YOLO 推論前套用 CLAHE、高斯模糊、銳化、亮度對比、灰階、形態學等運算，並支援「原始 vs 前處理後」即時並排預覽。
+- **多規則同時 GT 標註與掃描隔離（`evaluate_run` & `sweep_run_parameters`）**：
+  - 「結果檢閱台」支援切換 `ROI 停留`／`人流越線`／`通用` 標註類別、一鍵標記越線瞬間（±0.5s）與即時修改既有 GT 分類（`PATCH /api/ground-truth/{gt_id}`）。
+  - 評估與 PR 參數掃描嚴格依目標規則隔離計算（不再讓其他並行規則拉高 Recall 至 100%），並動態依據專案 `conf_threshold` 與目前規則門檻展開掃描網格，支援自訂逗號分隔網格與重疊群集 PR 曲線。
+- **ROI / 越線自動遞增命名與雙向同時人流計數**：
+  - 完成繪製 `zone_a` / `line_1` 後自動遞增下一個名稱（`zone_b` / `line_2`），`LineCrossingRule` 雙向模式同步統計並顯示 `entering`、`leaving` 與 `net_count`。
+
+### Fixed
+- **即時監控室暫停調參穩定性**：
+  - `RunSession.update_rule_params` 同步寫回 SQLite，且 `reload_rules` 保留微調參數與既有累計狀態；加入按鈕 `<span>` 與穩定 `key`、網址 `?tab=live&run=...` 同步，修復 `insertBefore` 渲染異常。
+
+---
+
 ## [v0.6.0] - 2026-12-17
 ### Added
 - **工作線 A2 + B1：真實事件標註（Ground Truth）與量化評估引擎**：

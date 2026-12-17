@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloDashboard",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "paths": {
     "/api/projects": {
@@ -1342,6 +1342,54 @@
       }
     },
     "/api/ground-truth/{gt_id}": {
+      "patch": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Api Update Ground Truth",
+        "operationId": "api_update_ground_truth_api_ground_truth__gt_id__patch",
+        "parameters": [
+          {
+            "name": "gt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Gt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroundTruthUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "evaluation"
@@ -1396,6 +1444,22 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
             }
           },
           {
@@ -1458,6 +1522,22 @@
             "schema": {
               "type": "string",
               "title": "Run Id"
+            }
+          },
+          {
+            "name": "rule_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
             }
           },
           {
@@ -2259,6 +2339,34 @@
         ],
         "title": "GroundTruthCreateRequest"
       },
+      "GroundTruthUpdateRequest": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "GroundTruthUpdateRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2319,6 +2427,14 @@
             },
             "type": "array",
             "title": "Rules"
+          },
+          "preprocess_ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Preprocess Ops"
           },
           "load_model": {
             "type": "boolean",
@@ -2392,6 +2508,14 @@
             "minimum": 1.0,
             "title": "Frame Stride",
             "default": 1
+          },
+          "preprocess_ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Preprocess Ops"
           }
         },
         "type": "object",
@@ -2526,6 +2650,21 @@
               }
             ],
             "title": "Frame Stride"
+          },
+          "preprocess_ops": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preprocess Ops"
           }
         },
         "type": "object",
