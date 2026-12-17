@@ -1,6 +1,9 @@
 import {
   BrowseResponse,
   CompareRunsResult,
+  DatasetBox,
+  DatasetItemRecord,
+  DatasetRecord,
   DeviceInfo,
   GroundTruthEvent,
   ImageModelsResponse,
@@ -389,6 +392,110 @@ export const api = {
     kind: "annotated" | "preprocessed" | "original" = "annotated"
   ) => `/api/image/video/${sessionId}/frame/${frameIdx}?kind=${kind}`,
   quickVideoDownloadUrl: (sessionId: string) => `/api/image/video/${sessionId}/download`,
+
+  listDatasets: () => apiFetch<{ datasets: DatasetRecord[] }>("/api/datasets"),
+  createDataset: (payload: { name: string; description?: string; classes: string[] }) =>
+    apiFetch<{ dataset: DatasetRecord }>("/api/datasets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateDataset: (
+    datasetId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      classes?: string[];
+      class_remap?: Record<string, number>;
+    }
+  ) =>
+    apiFetch<{ dataset: DatasetRecord }>(`/api/datasets/${datasetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDataset: (datasetId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/datasets/${datasetId}`, { method: "DELETE" }),
+  listDatasetItems: (datasetId: string) =>
+    apiFetch<{ dataset: DatasetRecord; items: DatasetItemRecord[] }>(
+      `/api/datasets/${datasetId}/items`
+    ),
+  uploadDatasetImages: async (
+    datasetId: string,
+    files: FileList | File[],
+    split: "auto" | "train" | "val" = "auto"
+  ) => {
+    const fd = new FormData();
+    Array.from(files).forEach((f) => fd.append("files", f));
+    fd.append("split", split);
+    const res = await fetch(`/api/datasets/${datasetId}/upload-images`, {
+      method: "POST",
+      body: fd,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || res.statusText);
+    }
+    return res.json() as Promise<{
+      dataset: DatasetRecord;
+      items: DatasetItemRecord[];
+      added: number;
+    }>;
+  },
+  importVideoFramesToDataset: (
+    datasetId: string,
+    payload: {
+      video_id: string;
+      interval_sec?: number;
+      max_frames?: number;
+      only_alerts?: boolean;
+      prelabel?: boolean;
+      model_name?: string;
+      conf?: number;
+      split?: "auto" | "train" | "val";
+    }
+  ) =>
+    apiFetch<{ dataset: DatasetRecord; items: DatasetItemRecord[]; added: number }>(
+      `/api/datasets/${datasetId}/import-video-frames`,
+      { method: "POST", body: JSON.stringify(payload) }
+    ),
+  datasetItemImageUrl: (itemId: string) => `/api/dataset-items/${itemId}/image`,
+  updateDatasetItemAnnotations: (
+    itemId: string,
+    payload: { annotations?: DatasetBox[]; split?: "train" | "val" }
+  ) =>
+    apiFetch<{ item: DatasetItemRecord; dataset: DatasetRecord }>(
+      `/api/dataset-items/${itemId}/annotations`,
+      { method: "PUT", body: JSON.stringify(payload) }
+    ),
+  deleteDatasetItem: (itemId: string) =>
+    apiFetch<{ deleted: boolean; dataset: DatasetRecord }>(`/api/dataset-items/${itemId}`, {
+      method: "DELETE",
+    }),
+  autoSplitDataset: (datasetId: string, val_ratio = 0.2) =>
+    apiFetch<{ dataset: DatasetRecord; train_count: number; val_count: number }>(
+      `/api/datasets/${datasetId}/auto-split`,
+      { method: "POST", body: JSON.stringify({ val_ratio }) }
+    ),
+  prelabelDataset: (
+    datasetId: string,
+    payload: {
+      item_ids?: string[];
+      model_name: string;
+      conf: number;
+      imgsz?: number;
+      overwrite?: boolean;
+      add_missing_classes?: boolean;
+    }
+  ) =>
+    apiFetch<{
+      dataset: DatasetRecord;
+      processed: number;
+      boxes_added: number;
+      items: DatasetItemRecord[];
+    }>(`/api/datasets/${datasetId}/prelabel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  exportDatasetYoloUrl: (datasetId: string) => `/api/datasets/${datasetId}/export-yolo`,
 };
 
 export function createQuickVideoSocket(sessionId: string): WebSocket {

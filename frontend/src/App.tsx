@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Cpu,
+  Database,
   Film,
   FolderKanban,
   HelpCircle,
@@ -15,6 +16,7 @@ import { api } from "./api/client";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ProjectTemplate } from "./data/projectTemplates";
 import { BatchReviewCenter } from "./pages/BatchReviewCenter";
+import { DatasetStudio } from "./pages/DatasetStudio";
 import { ImageStudio } from "./pages/ImageStudio";
 import { LiveStudio } from "./pages/LiveStudio";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -23,7 +25,7 @@ import { DeviceInfo, Project } from "./types";
 
 type TabId = StudioTabId;
 
-const VALID_TABS: TabId[] = ["home", "image", "projects", "live", "results"];
+const VALID_TABS: TabId[] = ["home", "image", "projects", "live", "results", "dataset"];
 
 export default function App() {
   const initialSearch = new URLSearchParams(window.location.search);
@@ -40,7 +42,7 @@ export default function App() {
   const [activeRunId, setActiveRunId] = useState<string | null>(initRun);
   const [selectedBatchRunId, setSelectedBatchRunId] = useState<string | null>(initRun);
   const [reviewVideoId, setReviewVideoId] = useState<string | null>(initVideo);
-  const [appVersion, setAppVersion] = useState("0.10.1");
+  const [appVersion, setAppVersion] = useState("0.11.0");
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
 
@@ -139,6 +141,13 @@ export default function App() {
       label: "結果檢閱台",
       hint: "精華・GT・PR・比較匯出",
       icon: <Film className="h-4 w-4" />,
+    },
+    {
+      id: "dataset",
+      code: "05",
+      label: "資料集標註",
+      hint: "畫框・AI 預標・YOLO 匯出",
+      icon: <Database className="h-4 w-4" />,
     },
   ];
 
@@ -310,7 +319,7 @@ export default function App() {
                 互動上手指南
               </span>
               <span className="rounded-full bg-white/90 px-1.5 py-0.5 font-mono text-[9.5px] text-blue-600 shadow-sm">
-                4 Steps
+                5 Steps
               </span>
             </button>
           </div>
@@ -437,6 +446,7 @@ export default function App() {
                 initialTimeSec={Number.isFinite(initTimeSec) ? initTimeSec : null}
               />
             )}
+            {tab === "dataset" && <DatasetStudio key="dataset" />}
           </ErrorBoundary>
         </div>
       </main>
@@ -494,8 +504,15 @@ export default function App() {
                   step: "04",
                   tabId: "results" as TabId,
                   title: "結果檢閱台 · 精華過濾與 PR 優化",
-                  desc: "只看異常影片與觸發精華、2×2/3×3 同步檢閱、標註/匯入 GT、掃描 PR 曲線產生新版 Run 對比並匯出 H.264 MP4／CSV。",
+                  desc: "只看異常影片與觸發精華、2×2/3×3 同步檢閱、動態多軌時間軸與 PR 曲線掃描，產生新版 Run 對比並匯出 H.264 MP4／CSV。",
                   action: "前往結果檢閱台",
+                },
+                {
+                  step: "05",
+                  tabId: "dataset" as TabId,
+                  title: "資料集標註 · AI 預標與 YOLO 匯出",
+                  desc: "上傳圖片或從執行影片擷取影格，以 YOLO 模型自動預標註並拖拉調整 BBox、維護類別詞典，一鍵匯出 data.yaml 訓練包。",
+                  action: "前往資料集標註",
                 },
               ].map((card) => (
                 <div

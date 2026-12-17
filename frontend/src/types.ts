@@ -532,3 +532,42 @@ export interface PreflightResponse {
     raw_preview_jpeg_b64?: string;
   };
 }
+
+export interface DatasetBox {
+  id: string;
+  class_id: number;
+  x_center: number;
+  y_center: number;
+  width: number;
+  height: number;
+  source?: "manual" | "ai";
+  conf?: number | null;
+}
+
+export interface DatasetRecord {
+  id: string;
+  name: string;
+  description: string;
+  classes: string[];
+  created_at: string;
+  updated_at: string;
+  item_count: number;
+  labeled_count: number;
+  box_count: number;
+  train_count: number;
+  val_count: number;
+}
+
+export interface DatasetItemRecord {
+  id: string;
+  dataset_id: string;
+  filename: string;
+  image_path: string;
+  width: number;
+  height: number;
+  split: "train" | "val";
+  source_info: string;
+  annotations: DatasetBox[];
+  box_count: number;
+  created_at: string;
+}

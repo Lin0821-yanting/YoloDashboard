@@ -26,12 +26,14 @@ def isolated_env(tmp_path, monkeypatch):
     cache_dir = data_dir / "cache"
     thumbs_dir = data_dir / "thumbnails"
     exports_dir = data_dir / "exports"
+    datasets_dir = data_dir / "datasets"
     db_path = data_dir / "test.db"
 
     monkeypatch.setattr(app_config, "DATA_DIR", data_dir)
     monkeypatch.setattr(app_config, "CACHE_DIR", cache_dir)
     monkeypatch.setattr(app_config, "THUMBNAILS_DIR", thumbs_dir)
     monkeypatch.setattr(app_config, "EXPORTS_DIR", exports_dir)
+    monkeypatch.setattr(app_config, "DATASETS_DIR", datasets_dir)
     monkeypatch.setattr(app_config, "DB_PATH", db_path)
 
     init_db(db_path)
@@ -1271,10 +1273,160 @@ def test_audit_fixes_validation_cleanup_browse_404_h264_and_ast(isolated_env, mo
         assert not list(app_config.EXPORTS_DIR.glob(f"annotated_{vid['id'][:8]}*.mp4"))
 
 
+def test_dataset_annotation_studio_e2e(isolated_env, monkeypatch):
+    import io
+    import zipfile
 
+    video_dir = isolated_env / "ds_videos"
+    video_dir.mkdir()
+    _make_sample_video(video_dir / "ds_clip.mp4", num_frames=10, fps=10.0)
 
+    def fake_infer(model_path, frame, conf=0.25, tracker="none", imgsz=640, session_key=None):
+        # Return two objects including an unseen class "bag" to test auto class discovery
+        return [
+            Detection(cls_id=0, cls_name="person", conf=0.91, bbox=(40.0, 20.0, 140.0, 200.0), track_id=None),
+            Detection(cls_id=24, cls_name="bag", conf=0.77, bbox=(160.0, 100.0, 220.0, 180.0), track_id=None),
+        ]
 
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
 
+    # Create sample JPEG bytes
+    img_arr = np.zeros((240, 320, 3), dtype=np.uint8)
+    ok_jpg, enc_jpg = cv2.imencode(".jpg", img_arr)
+    assert ok_jpg
+    jpg_bytes = enc_jpg.tobytes()
 
+    with TestClient(app) as client:
+        # 1. Validation & create dataset
+        assert client.post("/api/datasets", json={"name": "   ", "classes": ["person"]}).status_code == 422
+        ds_res = client.post(
+            "/api/datasets",
+            json={"name": "路口清潔標註集", "description": "test dataset", "classes": ["person", "waste"]},
+        )
+        assert ds_res.status_code == 200
+        ds_id = ds_res.json()["dataset"]["id"]
 
+        # 2. Upload images + reject invalid binary
+        bad_up = client.post(
+            f"/api/datasets/{ds_id}/upload-images",
+            files=[("files", ("bad.jpg", b"not-an-image", "image/jpeg"))],
+        )
+        assert bad_up.status_code == 400
+
+        up_res = client.post(
+            f"/api/datasets/{ds_id}/upload-images",
+            files=[
+                ("files", ("sample_a.jpg", jpg_bytes, "image/jpeg")),
+                ("files", ("sample_b.jpg", jpg_bytes, "image/jpeg")),
+            ],
+            data={"split": "train"},
+        )
+        assert up_res.status_code == 200
+        assert up_res.json()["added"] == 2
+        uploaded_items = up_res.json()["items"]
+
+        # 3. Extract video frames from a completed run's video
+        proj = client.post(
+            "/api/projects",
+            json={
+                "name": "DS Source Proj",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(video_dir),
+                "rules": [{"rule_id": "builtin.threshold_filter", "enabled": True, "params": {}}],
+            },
+        ).json()["project"]
+        run_id = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            if client.get(f"/api/runs/{run_id}").json()["run"]["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        vid_id = client.get(f"/api/runs/{run_id}/videos").json()["videos"][0]["id"]
+
+        imp_res = client.post(
+            f"/api/datasets/{ds_id}/import-video-frames",
+            json={"video_id": vid_id, "interval_sec": 0.3, "max_frames": 3, "only_alerts": False},
+        )
+        assert imp_res.status_code == 200
+        assert imp_res.json()["added"] == 3
+        assert imp_res.json()["items"][0]["source_info"].startswith("video:")
+
+        # 4. Save manual BBox annotation on first item
+        first_id = uploaded_items[0]["id"]
+        put_res = client.put(
+            f"/api/dataset-items/{first_id}/annotations",
+            json={
+                "split": "train",
+                "annotations": [
+                    {"class_id": 1, "x_center": 0.5, "y_center": 0.6, "width": 0.25, "height": 0.3, "source": "manual"}
+                ],
+            },
+        )
+        assert put_res.status_code == 200
+        assert put_res.json()["item"]["box_count"] == 1
+        assert client.get(f"/api/dataset-items/{first_id}/image").status_code == 200
+
+        # 5. AI pre-label remaining unlabeled items (overwrite=False preserves first_id's manual box)
+        pre_res = client.post(
+            f"/api/datasets/{ds_id}/prelabel",
+            json={"model_name": "yolo11n.pt", "conf": 0.25, "overwrite": False, "add_missing_classes": True},
+        )
+        assert pre_res.status_code == 200
+        pre_data = pre_res.json()
+        assert pre_data["processed"] == 4
+        assert pre_data["boxes_added"] == 8
+        assert "bag" in pre_data["dataset"]["classes"]
+        # First item still keeps its manual box intact
+        items_after = client.get(f"/api/datasets/{ds_id}/items").json()["items"]
+        first_after = next(it for it in items_after if it["id"] == first_id)
+        assert first_after["annotations"][0]["source"] == "manual"
+        assert first_after["annotations"][0]["class_id"] == 1
+
+        # 6. Auto train/val split + class remap delete test
+        split_res = client.post(f"/api/datasets/{ds_id}/auto-split", json={"val_ratio": 0.2}).json()
+        assert split_res["train_count"] == 4
+        assert split_res["val_count"] == 1
+
+        # Delete class index 1 ("waste"), remap 0->0, 2->1
+        patch_res = client.patch(
+            f"/api/datasets/{ds_id}",
+            json={"classes": ["person", "bag"], "class_remap": {"0": 0, "2": 1}},
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.json()["dataset"]["classes"] == ["person", "bag"]
+
+        # 7. Export standard YOLO ZIP and inspect contents
+        zip_res = client.get(f"/api/datasets/{ds_id}/export-yolo")
+        assert zip_res.status_code == 200
+        zf = zipfile.ZipFile(io.BytesIO(zip_res.content))
+        names = set(zf.namelist())
+        assert "data.yaml" in names
+        assert "classes.txt" in names
+        data_yaml = zf.read("data.yaml").decode("utf-8")
+        assert "train: images/train" in data_yaml
+        assert "val: images/val" in data_yaml
+        assert "nc: 2" in data_yaml
+        assert '"bag"' in data_yaml
+        label_files = [n for n in names if n.startswith("labels/") and n.endswith(".txt")]
+        assert len(label_files) == 5
+        non_empty_labels = [zf.read(lf).decode("utf-8").strip() for lf in label_files if zf.read(lf).strip()]
+        assert len(non_empty_labels) == 4  # first_id's "waste" box was pruned when deleting class 1
+        first_line_parts = non_empty_labels[0].splitlines()[0].split()
+        assert len(first_line_parts) == 5
+        assert int(first_line_parts[0]) in (0, 1)
+
+        # 8. Delete single item and full dataset disk cleanup
+        second_id = uploaded_items[1]["id"]
+        second_img = Path(uploaded_items[1]["image_path"])
+        assert second_img.exists()
+        assert client.delete(f"/api/dataset-items/{second_id}").status_code == 200
+        assert not second_img.exists()
+
+        ds_dir = app_config.DATASETS_DIR / ds_id
+        assert ds_dir.exists()
+        assert client.delete(f"/api/datasets/{ds_id}").status_code == 200
+        assert not ds_dir.exists()
+        assert client.get(f"/api/datasets/{ds_id}").status_code == 404
+        client.delete(f"/api/projects/{proj['id']}")
 

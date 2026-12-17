@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowRight,
   Cpu,
+  Database,
   Film,
   FolderKanban,
   Image as ImageIcon,
@@ -18,7 +19,7 @@ import { api } from "../api/client";
 import { PROJECT_TEMPLATES, ProjectTemplate } from "../data/projectTemplates";
 import { DeviceInfo, Project, RunRecord } from "../types";
 
-export type StudioTabId = "home" | "image" | "projects" | "live" | "results";
+export type StudioTabId = "home" | "image" | "projects" | "live" | "results" | "dataset";
 
 interface StudioHomePageProps {
   projects: Project[];
@@ -107,6 +108,15 @@ export const StudioHomePage: React.FC<StudioHomePageProps> = ({
       cta: "檢閱與量化",
       accent: "from-violet-600 to-fuchsia-600",
       icon: <Film className="h-5 w-5" />,
+    },
+    {
+      id: "dataset",
+      num: "05",
+      title: "YOLO 資料集標註工作台",
+      desc: "上傳圖片或從影片擷取影格，支援 YOLO 模型一鍵預標註、拖拉調整 BBox、類別管理與匯出 data.yaml 訓練包。",
+      cta: "標註資料集",
+      accent: "from-amber-500 to-orange-600",
+      icon: <Database className="h-5 w-5" />,
     },
   ];
 
@@ -207,15 +217,15 @@ export const StudioHomePage: React.FC<StudioHomePageProps> = ({
           </div>
         </section>
 
-        {/* 4 Workspace Entry Bento Cards */}
+        {/* 5 Workspace Entry Bento Cards */}
         <section>
           <div className="mb-2.5 flex items-center justify-between px-1">
             <h2 className="text-xs font-bold tracking-wider text-slate-500 uppercase">
-              四階段工作流入口
+              五大工作流模組入口
             </h2>
             <span className="text-[11px] text-slate-400">依序或自由切換任一模組</span>
           </div>
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             {workspaces.map((ws) => (
               <div
                 key={ws.id}

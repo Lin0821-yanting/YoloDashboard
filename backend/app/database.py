@@ -115,6 +115,29 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS datasets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                classes_json TEXT NOT NULL DEFAULT '["person"]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS dataset_items (
+                id TEXT PRIMARY KEY,
+                dataset_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                image_path TEXT NOT NULL,
+                width INTEGER NOT NULL DEFAULT 0,
+                height INTEGER NOT NULL DEFAULT 0,
+                split TEXT NOT NULL DEFAULT 'train',
+                source_info TEXT NOT NULL DEFAULT '',
+                annotations_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (dataset_id) REFERENCES datasets(id) ON DELETE CASCADE
+            );
             """
         )
         # Idempotent schema migrations for existing databases
@@ -717,3 +740,353 @@ def delete_ground_truth(gt_id: str, db_path: Optional[Path] = None) -> bool:
     with db_session(db_path) as conn:
         cur = conn.execute("DELETE FROM ground_truth_events WHERE id = ?", (gt_id,))
         return cur.rowcount > 0
+
+
+# --- YOLO Dataset Annotation Studio CRUD ---
+
+def normalize_dataset_classes(classes: Optional[List[str]]) -> List[str]:
+    cleaned: List[str] = []
+    seen = set()
+    for raw in classes or []:
+        name = str(raw or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        cleaned.append(name)
+    return cleaned or ["person"]
+
+
+def normalize_dataset_annotations(
+    annotations: Optional[List[Dict[str, Any]]],
+    num_classes: int,
+) -> List[Dict[str, Any]]:
+    max_cid = max(0, num_classes - 1)
+    out: List[Dict[str, Any]] = []
+    for box in annotations or []:
+        try:
+            xc = max(0.0, min(1.0, float(box["x_center"])))
+            yc = max(0.0, min(1.0, float(box["y_center"])))
+            w = max(0.002, min(1.0, float(box["width"])))
+            h = max(0.002, min(1.0, float(box["height"])))
+            cid = max(0, min(max_cid, int(box.get("class_id", 0))))
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append(
+            {
+                "id": str(box.get("id") or uuid.uuid4().hex[:12]),
+                "class_id": cid,
+                "x_center": round(xc, 6),
+                "y_center": round(yc, 6),
+                "width": round(w, 6),
+                "height": round(h, 6),
+                "source": "ai" if box.get("source") == "ai" else "manual",
+                "conf": round(float(box["conf"]), 4) if box.get("conf") is not None else None,
+            }
+        )
+    return out
+
+
+def _row_to_dataset(row: sqlite3.Row, stats: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    s = stats or {}
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"] or "",
+        "classes": json.loads(row["classes_json"] or '["person"]'),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "item_count": int(s.get("item_count", 0)),
+        "labeled_count": int(s.get("labeled_count", 0)),
+        "box_count": int(s.get("box_count", 0)),
+        "train_count": int(s.get("train_count", 0)),
+        "val_count": int(s.get("val_count", 0)),
+    }
+
+
+def _row_to_dataset_item(row: sqlite3.Row) -> Dict[str, Any]:
+    anns = json.loads(row["annotations_json"] or "[]")
+    return {
+        "id": row["id"],
+        "dataset_id": row["dataset_id"],
+        "filename": row["filename"],
+        "image_path": row["image_path"],
+        "width": int(row["width"]),
+        "height": int(row["height"]),
+        "split": "val" if row["split"] == "val" else "train",
+        "source_info": row["source_info"] or "",
+        "annotations": anns,
+        "box_count": len(anns),
+        "created_at": row["created_at"],
+    }
+
+
+def _compute_dataset_stats(conn: sqlite3.Connection, dataset_id: str) -> Dict[str, int]:
+    rows = conn.execute(
+        "SELECT split, annotations_json FROM dataset_items WHERE dataset_id = ?",
+        (dataset_id,),
+    ).fetchall()
+    labeled = 0
+    boxes = 0
+    train_cnt = 0
+    val_cnt = 0
+    for r in rows:
+        anns = json.loads(r["annotations_json"] or "[]")
+        if len(anns) > 0:
+            labeled += 1
+            boxes += len(anns)
+        if r["split"] == "val":
+            val_cnt += 1
+        else:
+            train_cnt += 1
+    return {
+        "item_count": len(rows),
+        "labeled_count": labeled,
+        "box_count": boxes,
+        "train_count": train_cnt,
+        "val_count": val_cnt,
+    }
+
+
+def list_datasets(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        rows = conn.execute("SELECT * FROM datasets ORDER BY updated_at DESC, created_at DESC").fetchall()
+        return [_row_to_dataset(r, _compute_dataset_stats(conn, r["id"])) for r in rows]
+
+
+def get_dataset(dataset_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not row:
+            return None
+        return _row_to_dataset(row, _compute_dataset_stats(conn, dataset_id))
+
+
+def create_dataset(
+    name: str,
+    description: str = "",
+    classes: Optional[List[str]] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    ds_id = str(uuid.uuid4())
+    now = utc_now_iso()
+    norm_classes = normalize_dataset_classes(classes)
+    with db_session(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO datasets (id, name, description, classes_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (ds_id, name.strip(), description.strip(), json.dumps(norm_classes, ensure_ascii=False), now, now),
+        )
+        row = conn.execute("SELECT * FROM datasets WHERE id = ?", (ds_id,)).fetchone()
+        return _row_to_dataset(row, _compute_dataset_stats(conn, ds_id))
+
+
+def update_dataset(
+    dataset_id: str,
+    name: Optional[str] = None,
+    description: Optional[str] = None,
+    classes: Optional[List[str]] = None,
+    class_remap: Optional[Dict[str, int]] = None,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not row:
+            return None
+        next_name = row["name"] if name is None else name.strip()
+        next_desc = row["description"] if description is None else description.strip()
+        next_classes = (
+            json.loads(row["classes_json"] or '["person"]')
+            if classes is None
+            else normalize_dataset_classes(classes)
+        )
+        now = utc_now_iso()
+        conn.execute(
+            """
+            UPDATE datasets
+            SET name = ?, description = ?, classes_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (next_name, next_desc, json.dumps(next_classes, ensure_ascii=False), now, dataset_id),
+        )
+
+        # Remap or prune item annotations when classes change cleanly
+        if class_remap is not None or classes is not None:
+            items = conn.execute(
+                "SELECT id, annotations_json FROM dataset_items WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchall()
+            max_cid = max(0, len(next_classes) - 1)
+            for it in items:
+                anns = json.loads(it["annotations_json"] or "[]")
+                new_anns = []
+                for box in anns:
+                    old_cid = int(box.get("class_id", 0))
+                    if class_remap is not None:
+                        mapped = class_remap.get(str(old_cid))
+                        if mapped is None or mapped < 0 or mapped > max_cid:
+                            continue
+                        box["class_id"] = int(mapped)
+                    else:
+                        if old_cid > max_cid:
+                            box["class_id"] = max_cid
+                    new_anns.append(box)
+                if len(new_anns) != len(anns) or class_remap is not None:
+                    conn.execute(
+                        "UPDATE dataset_items SET annotations_json = ? WHERE id = ?",
+                        (json.dumps(new_anns, ensure_ascii=False), it["id"]),
+                    )
+
+        updated = conn.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        return _row_to_dataset(updated, _compute_dataset_stats(conn, dataset_id))
+
+
+def delete_dataset_with_cleanup(dataset_id: str, db_path: Optional[Path] = None) -> Dict[str, Any]:
+    import shutil
+
+    with db_session(db_path) as conn:
+        cur = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+        if cur.rowcount == 0:
+            return {"deleted": False}
+
+    ds_dir = app_config.DATASETS_DIR / dataset_id
+    if ds_dir.exists():
+        shutil.rmtree(ds_dir, ignore_errors=True)
+    return {"deleted": True}
+
+
+def list_dataset_items(dataset_id: str, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM dataset_items WHERE dataset_id = ? ORDER BY created_at ASC, filename ASC",
+            (dataset_id,),
+        ).fetchall()
+        return [_row_to_dataset_item(r) for r in rows]
+
+
+def get_dataset_item(item_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM dataset_items WHERE id = ?", (item_id,)).fetchone()
+        return _row_to_dataset_item(row) if row else None
+
+
+def create_dataset_item(
+    dataset_id: str,
+    filename: str,
+    image_path: str,
+    width: int,
+    height: int,
+    split: str = "train",
+    source_info: str = "",
+    annotations: Optional[List[Dict[str, Any]]] = None,
+    item_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    iid = item_id or str(uuid.uuid4())
+    now = utc_now_iso()
+    norm_split = "val" if split == "val" else "train"
+    with db_session(db_path) as conn:
+        ds_row = conn.execute("SELECT classes_json FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        num_classes = len(json.loads(ds_row["classes_json"] or '["person"]')) if ds_row else 1
+        norm_anns = normalize_dataset_annotations(annotations, num_classes)
+        conn.execute(
+            """
+            INSERT INTO dataset_items (id, dataset_id, filename, image_path, width, height, split, source_info, annotations_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                iid,
+                dataset_id,
+                filename,
+                image_path,
+                int(width),
+                int(height),
+                norm_split,
+                source_info,
+                json.dumps(norm_anns, ensure_ascii=False),
+                now,
+            ),
+        )
+        conn.execute("UPDATE datasets SET updated_at = ? WHERE id = ?", (now, dataset_id))
+        row = conn.execute("SELECT * FROM dataset_items WHERE id = ?", (iid,)).fetchone()
+        return _row_to_dataset_item(row)
+
+
+def update_dataset_item(
+    item_id: str,
+    annotations: Optional[List[Dict[str, Any]]] = None,
+    split: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT * FROM dataset_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return None
+        ds_row = conn.execute("SELECT classes_json FROM datasets WHERE id = ?", (row["dataset_id"],)).fetchone()
+        num_classes = len(json.loads(ds_row["classes_json"] or '["person"]')) if ds_row else 1
+        next_anns = (
+            json.loads(row["annotations_json"] or "[]")
+            if annotations is None
+            else normalize_dataset_annotations(annotations, num_classes)
+        )
+        next_split = row["split"] if split is None else ("val" if split == "val" else "train")
+        conn.execute(
+            "UPDATE dataset_items SET annotations_json = ?, split = ? WHERE id = ?",
+            (json.dumps(next_anns, ensure_ascii=False), next_split, item_id),
+        )
+        conn.execute("UPDATE datasets SET updated_at = ? WHERE id = ?", (utc_now_iso(), row["dataset_id"]))
+        updated = conn.execute("SELECT * FROM dataset_items WHERE id = ?", (item_id,)).fetchone()
+        return _row_to_dataset_item(updated)
+
+
+def delete_dataset_item(item_id: str, db_path: Optional[Path] = None) -> bool:
+    with db_session(db_path) as conn:
+        row = conn.execute("SELECT dataset_id, image_path FROM dataset_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return False
+        img_path = row["image_path"]
+        ds_id = row["dataset_id"]
+        conn.execute("DELETE FROM dataset_items WHERE id = ?", (item_id,))
+        conn.execute("UPDATE datasets SET updated_at = ? WHERE id = ?", (utc_now_iso(), ds_id))
+
+    if img_path:
+        try:
+            p = Path(img_path)
+            if p.exists() and p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    return True
+
+
+def auto_split_dataset(
+    dataset_id: str,
+    val_ratio: float = 0.2,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    import random
+
+    with db_session(db_path) as conn:
+        ds_row = conn.execute("SELECT id FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        if not ds_row:
+            return None
+        rows = conn.execute(
+            "SELECT id FROM dataset_items WHERE dataset_id = ? ORDER BY created_at ASC, filename ASC",
+            (dataset_id,),
+        ).fetchall()
+        ids = [r["id"] for r in rows]
+        if len(ids) == 0:
+            return {"train_count": 0, "val_count": 0}
+        val_n = int(round(len(ids) * max(0.0, min(0.8, float(val_ratio)))))
+        if len(ids) >= 2 and val_ratio > 0 and val_n == 0:
+            val_n = 1
+        rng = random.Random(42)
+        shuffled = list(ids)
+        rng.shuffle(shuffled)
+        val_set = set(shuffled[:val_n])
+        for iid in ids:
+            sp = "val" if iid in val_set else "train"
+            conn.execute("UPDATE dataset_items SET split = ? WHERE id = ?", (sp, iid))
+        conn.execute("UPDATE datasets SET updated_at = ? WHERE id = ?", (utc_now_iso(), dataset_id))
+        return {"train_count": len(ids) - len(val_set), "val_count": len(val_set)}

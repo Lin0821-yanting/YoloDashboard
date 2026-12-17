@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import APP_NAME, APP_VERSION, FRONTEND_DIST_DIR, ensure_directories
 from app.database import init_db, mark_orphaned_runs_interrupted
 from app.engine.inference import get_compute_device_info
-from app.routers import evaluation, image, projects, rules, runs, videos, ws
+from app.routers import dataset, evaluation, image, projects, rules, runs, videos, ws
 
 
 @asynccontextmanager
@@ -43,6 +43,7 @@ app.include_router(runs.router)
 app.include_router(videos.router)
 app.include_router(evaluation.router)
 app.include_router(image.router)
+app.include_router(dataset.router)
 app.include_router(ws.router)
 
 

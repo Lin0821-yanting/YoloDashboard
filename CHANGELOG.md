@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.11.0] - 2026-12-18
+### Added
+- **YOLO 資料集標註工作台（`DatasetStudio.tsx`, `routers/dataset.py`, `database.py`）**：
+  - **左側導覽新增 `05 資料集標註`（`App.tsx`, `StudioHomePage.tsx`）**：提供資料集建立、預設行業類別套用（環境清潔／工地職安／交通運輸／零售門店）與詞典動態增刪改名（含類別刪除時自動重映射現有標註框 `class_remap`）。
+  - **多元素材匯入**：支援多圖批量上傳（JPG/PNG/BMP/WEBP）與直接從已完成執行批次（Run）的影片依秒數間隔或異常區間擷取影格存入資料集。
+  - **互動式 BBox 標註畫布與 AI 自動預標註**：精準 `ResizeObserver` 同步座標 SVG 畫布，支援左鍵拖拉畫框（`W`）、拖移與四角縮放調整（`V`）、快捷鍵切換類別（`1-9`）、沿用前張標註框（`C`）、刪除框（`Delete`），並可呼叫現有 YOLO 模型一鍵自動預標註單張或全部未標圖片（`POST /api/datasets/{id}/prelabel`）。
+  - **Train/Val 切分與標準 YOLO ZIP 匯出**：支援 `80/20` 一鍵切分與單張 `train`/`val` 切換，一鍵下載完整 Ultralytics 訓練結構 ZIP（`images/train`, `images/val`, `labels/train`, `labels/val`, `data.yaml`, `classes.txt`，含 RFC 5987 中文檔名相容標頭）。
+  - **端到端後端整合測試（`test_dataset_annotation_studio_e2e`）**：涵蓋驗證阻擋、圖片與影片影格匯入、AI 自動預標＋自動發現新類別、類別重映射、YOLO ZIP 內容校驗與刪庫磁碟清理（17 passed）。
+
 ## [v0.10.1] - 2026-12-18
 ### Changed
 - **結果檢閱台動態多軌時間軸（`BatchReviewCenter.tsx`）**：
