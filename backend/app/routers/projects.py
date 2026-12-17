@@ -1,17 +1,23 @@
 import base64
+import os
 from pathlib import Path
-import string
 from typing import Any, Dict, List, Optional
 import uuid
 
 import cv2
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import app.config as app_config
 from app.config import BASE_DIR, VIDEO_EXTENSIONS
-from app.database import create_project, delete_project, get_project, list_projects, update_project
+from app.database import (
+    create_project,
+    delete_project_with_cleanup,
+    get_project,
+    list_projects,
+    update_project,
+)
 from app.engine.image_ops import apply_image_pipeline, discover_local_pt_models
 from app.engine.inference import inference_engine
 from app.engine.runner import run_manager
@@ -41,6 +47,14 @@ class ProjectCreate(BaseModel):
     imgsz: int = Field(default=640, ge=160, le=1280)
     frame_stride: int = Field(default=1, ge=1, le=30)
     preprocess_ops: List[Dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("name", "model_path", "source_uri")
+    @classmethod
+    def _non_empty_text(cls, v: str) -> str:
+        clean = (v or "").strip()
+        if not clean:
+            raise ValueError("欄位不可為空白")
+        return clean
 
 
 class ProjectUpdate(BaseModel):
@@ -94,6 +108,12 @@ def api_get_project(project_id: str):
 @router.patch("/{project_id}")
 def api_update_project(project_id: str, payload: ProjectUpdate):
     patch = payload.model_dump(exclude_unset=True)
+    for key in ("name", "model_path", "source_uri"):
+        if key in patch:
+            clean = str(patch[key] or "").strip()
+            if not clean:
+                raise HTTPException(status_code=400, detail=f"{key} 不可為空白")
+            patch[key] = clean
     proj = update_project(project_id, patch)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -106,10 +126,10 @@ def api_update_project(project_id: str, payload: ProjectUpdate):
 
 @router.delete("/{project_id}")
 def api_delete_project(project_id: str):
-    ok = delete_project(project_id)
-    if not ok:
+    res = delete_project_with_cleanup(project_id)
+    if not res["deleted"]:
         raise HTTPException(status_code=404, detail="Project not found")
-    return {"deleted": True}
+    return res
 
 
 @router.post("/{project_id}/duplicate")
@@ -156,28 +176,80 @@ def api_inspect_path(path: str):
     }
 
 
+def _allowed_browse_roots() -> List[Path]:
+    """Return authorized roots for safe directory browsing (never expose system dirs like C:\\Windows)."""
+    roots: List[Path] = [
+        BASE_DIR.resolve(),
+        app_config.DATA_DIR.resolve(),
+        app_config.UPLOADS_DIR.resolve(),
+    ]
+    # Test isolation places DATA_DIR under a pytest temp directory outside BASE_DIR
+    data_res = app_config.DATA_DIR.resolve()
+    if not data_res.is_relative_to(BASE_DIR.resolve()):
+        roots.append(data_res.parent)
+    env_roots = os.environ.get("YOLO_ALLOWED_BROWSE_ROOTS", "")
+    for item in env_roots.split(os.pathsep):
+        if item.strip():
+            roots.append(Path(item.strip()).resolve())
+    for proj in list_projects():
+        stype = proj.get("source_type")
+        suri = str(proj.get("source_uri") or "").strip()
+        if stype in ("video", "folder") and suri:
+            p = Path(suri)
+            try:
+                rp = (p if p.is_dir() else p.parent).resolve()
+                if rp.exists():
+                    roots.append(rp)
+            except OSError:
+                pass
+    dedup: List[Path] = []
+    for r in roots:
+        if r not in dedup:
+            dedup.append(r)
+    return dedup
+
+
+def _is_under_allowed_roots(target: Path, roots: List[Path]) -> bool:
+    try:
+        res = target.resolve()
+    except OSError:
+        return False
+    return any(res.is_relative_to(root) for root in roots)
+
+
 @router.get("/utils/browse")
 def api_browse_filesystem(path: str = "", mode: str = "all"):
-    """Browse local directories, .pt models, and video files safely for UI file picker."""
+    """Browse authorized project/media directories, .pt models, and video files safely."""
     app_config.ensure_directories()
-    shortcuts = [
+    roots = _allowed_browse_roots()
+    shortcuts: List[Dict[str, str]] = [
         {"label": "工作區", "path": str(BASE_DIR)},
-        {"label": "使用者家目錄", "path": str(Path.home())},
-        {"label": "桌面", "path": str(Path.home() / "Desktop")},
         {"label": "上傳媒體區", "path": str(app_config.UPLOADS_DIR)},
     ]
-    for letter in string.ascii_uppercase:
-        drive = Path(f"{letter}:\\")
-        if drive.exists():
-            shortcuts.append({"label": f"{letter}:\\", "path": str(drive)})
+    demo_dir = BASE_DIR / "data" / "demo_videos"
+    if demo_dir.exists():
+        shortcuts.append({"label": "範例影片", "path": str(demo_dir)})
+    test_dir = BASE_DIR / "test"
+    if test_dir.exists():
+        shortcuts.append({"label": "測試資料夾", "path": str(test_dir)})
 
-    target = Path(path.strip()) if path.strip() else Path.home()
-    if not target.exists():
-        target = Path.home()
-    if target.is_file():
-        target = target.parent
+    if path.strip():
+        raw_target = Path(path.strip())
+        if not _is_under_allowed_roots(raw_target, roots):
+            raise HTTPException(
+                status_code=403,
+                detail="存取拒絕：僅允許瀏覽授權的專案工作區與媒體資料夾",
+            )
+        target = raw_target.resolve()
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"找不到指定路徑: {path}")
+        if target.is_file():
+            target = target.parent
+    else:
+        target = BASE_DIR.resolve()
 
-    parent_path = str(target.parent) if target.parent != target else None
+    cand_parent = target.parent
+    parent_path = str(cand_parent) if cand_parent != target and _is_under_allowed_roots(cand_parent, roots) else None
     dirs: List[Dict[str, Any]] = []
     files: List[Dict[str, Any]] = []
 

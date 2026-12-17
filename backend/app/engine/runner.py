@@ -24,6 +24,7 @@ from app.database import (
 from app.engine.cache import EventAccumulator, evaluate_rules_on_frame, write_cache_line
 from app.engine.image_ops import apply_image_pipeline
 from app.engine.inference import inference_engine
+from app.engine.video_codec import write_frames_h264
 from app.rules.base import Detection
 from app.rules.loader import rule_registry
 
@@ -89,21 +90,7 @@ class _AsyncStreamReader:
 
 
 def _save_ring_buffer_clip(frames: List[Any], out_path: Path, fps: float) -> Optional[str]:
-    if not frames:
-        return None
-    h, w = frames[0].shape[:2]
-    writer = cv2.VideoWriter(
-        str(out_path),
-        cv2.VideoWriter_fourcc(*"mp4v"),
-        max(1.0, min(60.0, float(fps))),
-        (w, h),
-    )
-    try:
-        for fr in frames:
-            writer.write(fr)
-    finally:
-        writer.release()
-    return str(out_path)
+    return write_frames_h264(frames, out_path, fps)
 
 
 def _build_project_snapshot(project: Dict[str, Any]) -> Dict[str, Any]:
@@ -380,25 +367,40 @@ class RunSession:
                     video_records.append((f, vrec))
 
                 total_alerts = 0
+                total_yolo_infer_ms = 0.0
+                total_infer_calls = 0
+                total_processed_frames = 0
                 for idx, (fpath, vrec) in enumerate(video_records):
                     if self._stop_flag:
                         break
                     inference_engine.reset_tracker(self.project["model_path"], session_key=self.run_id)
+                    v_metrics: Dict[str, Any] = {}
                     alerts = self._process_capture(
                         source=str(fpath),
                         video_rec=vrec,
                         video_index=idx + 1,
                         video_total=len(video_records),
                         is_stream=False,
+                        out_metrics=v_metrics,
                     )
                     total_alerts += alerts
+                    total_yolo_infer_ms += float(v_metrics.get("yolo_infer_ms", 0.0))
+                    total_infer_calls += int(v_metrics.get("infer_calls", 0))
+                    total_processed_frames += int(v_metrics.get("processed_frames", 0))
 
                 final_status = "stopped" if self._stop_flag else "completed"
                 update_run(
                     self.run_id,
                     status=final_status,
                     finished_at=utc_now_iso(),
-                    summary={"video_count": len(video_records), "total_alerts": total_alerts},
+                    summary={
+                        "video_count": len(video_records),
+                        "total_alerts": total_alerts,
+                        "frame_stride": max(1, int(self.project.get("frame_stride", 1) or 1)),
+                        "total_processed_frames": total_processed_frames,
+                        "infer_calls": total_infer_calls,
+                        "yolo_infer_ms": round(total_yolo_infer_ms, 2),
+                    },
                 )
                 self._broadcast(
                     {
@@ -460,6 +462,7 @@ class RunSession:
         video_index: int,
         video_total: int,
         is_stream: bool,
+        out_metrics: Optional[Dict[str, Any]] = None,
     ) -> int:
         cap = cv2.VideoCapture(source)
         if not cap.isOpened():
@@ -500,6 +503,9 @@ class RunSession:
         frame_stride = max(1, int(self.project.get("frame_stride", 1) or 1))
         imgsz = max(160, min(1280, int(self.project.get("imgsz", 640) or 640)))
         last_detections: List[Detection] = []
+        yolo_infer_ms = 0.0
+        infer_calls = 0
+        preprocess_total_ms = 0.0
         stream_t0 = time.perf_counter()
         stream_reader = _AsyncStreamReader(cap) if is_stream else None
         ring_buffer: Optional[Deque[Any]] = deque(maxlen=max(24, int(fps * 4))) if is_stream else None
@@ -547,11 +553,14 @@ class RunSession:
                     preprocess_ops = list(self.project.get("preprocess_ops") or [])
                     has_preprocess = any(op.get("enabled", True) for op in preprocess_ops)
                     if has_preprocess and (should_infer or frame_idx == 0):
+                        t_pre = time.perf_counter()
                         proc_frame = apply_image_pipeline(frame, preprocess_ops)
+                        preprocess_total_ms += (time.perf_counter() - t_pre) * 1000.0
                     else:
                         proc_frame = frame
 
                     if should_infer:
+                        t_inf = time.perf_counter()
                         detections = inference_engine.infer_frame(
                             model_path=self.project["model_path"],
                             frame=proc_frame,
@@ -560,6 +569,8 @@ class RunSession:
                             imgsz=imgsz,
                             session_key=self.run_id,
                         )
+                        yolo_infer_ms += (time.perf_counter() - t_inf) * 1000.0
+                        infer_calls += 1
                         last_detections = detections
                     else:
                         detections = list(last_detections)
@@ -692,13 +703,24 @@ class RunSession:
         if ring_clip_path and events:
             events[0]["snapshot_path"] = ring_clip_path
         replace_video_events(video_rec["id"], events)
+        if out_metrics is not None:
+            out_metrics["yolo_infer_ms"] = round(yolo_infer_ms, 2)
+            out_metrics["infer_calls"] = infer_calls
+            out_metrics["processed_frames"] = frame_idx
         update_video(
             video_rec["id"],
             {
                 "total_frames": frame_idx if total_frames == 0 else total_frames,
                 "alert_count": len(events),
                 "status": "stopped" if self._stop_flag else "completed",
-                "summary": {"event_count": len(events), "processed_frames": frame_idx},
+                "summary": {
+                    "event_count": len(events),
+                    "processed_frames": frame_idx,
+                    "frame_stride": frame_stride,
+                    "infer_calls": infer_calls,
+                    "yolo_infer_ms": round(yolo_infer_ms, 2),
+                    "preprocess_ms": round(preprocess_total_ms, 2),
+                },
             },
         )
         return len(events)

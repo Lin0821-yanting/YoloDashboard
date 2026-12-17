@@ -53,8 +53,59 @@ class SaveRuleFileRequest(BaseModel):
     content: str
 
 
-_FORBIDDEN_IMPORTS = {"subprocess", "shutil", "socket", "ctypes", "urllib", "requests", "http"}
-_FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "system", "popen", "rmtree"}
+# 基本靜態語法與黑名單防呆（非 OS 級行程沙箱；跨站存取另由嚴格 CORS 邊界擋下）
+_FORBIDDEN_IMPORTS = {
+    "os",
+    "sys",
+    "subprocess",
+    "shutil",
+    "socket",
+    "ctypes",
+    "urllib",
+    "requests",
+    "http",
+    "pathlib",
+    "importlib",
+    "builtins",
+    "pickle",
+    "marshal",
+    "pty",
+    "fcntl",
+    "winreg",
+    "webbrowser",
+    "tempfile",
+    "glob",
+}
+_FORBIDDEN_CALLS = {
+    "eval",
+    "exec",
+    "compile",
+    "__import__",
+    "open",
+    "getattr",
+    "setattr",
+    "delattr",
+    "globals",
+    "locals",
+    "vars",
+    "system",
+    "popen",
+    "rmtree",
+    "remove",
+    "unlink",
+    "rmdir",
+}
+_FORBIDDEN_ATTRS = {
+    "__subclasses__",
+    "__globals__",
+    "__builtins__",
+    "__import__",
+    "__code__",
+    "__closure__",
+    "__dict__",
+    "__mro__",
+    "__bases__",
+}
 
 
 def _safe_rule_path(filename: str) -> Path:
@@ -91,6 +142,9 @@ def _validate_rule_ast(content: str, filename: str) -> None:
             root = (node.module or "").split(".")[0]
             if root in _FORBIDDEN_IMPORTS:
                 raise HTTPException(status_code=400, detail=f"安全檢查拒絕：規則不可匯入 {root}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr in _FORBIDDEN_ATTRS:
+                raise HTTPException(status_code=400, detail=f"安全檢查拒絕：規則不可存取受限屬性 {node.attr}")
         elif isinstance(node, ast.Call):
             fn = node.func
             name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")

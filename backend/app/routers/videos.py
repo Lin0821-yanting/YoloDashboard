@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 import app.config as app_config
 from app.database import get_project, get_run, get_video, list_events, list_videos
 from app.engine.cache import build_video_playback_data
+from app.engine.video_codec import transcode_to_h264
 from app.rules.loader import rule_registry
 
 router = APIRouter(tags=["videos"])
@@ -72,6 +73,8 @@ def _read_video_frame_jpeg(file_path: Path, frame_idx: int) -> bytes:
 
 @router.get("/api/runs/{run_id}/videos")
 def api_list_run_videos(run_id: str, only_alerts: bool = False):
+    if not get_run(run_id):
+        raise HTTPException(status_code=404, detail="Run not found")
     videos = list_videos(run_id, only_alerts=only_alerts)
     return {"videos": videos}
 
@@ -224,6 +227,7 @@ def api_export_annotated_video(video_id: str):
 
     app_config.ensure_directories()
     out_path = app_config.EXPORTS_DIR / f"annotated_{video_id[:8]}.mp4"
+    raw_out_path = app_config.EXPORTS_DIR / f"annotated_{video_id[:8]}.raw.mp4"
     cap = cv2.VideoCapture(str(src_path))
     if not cap.isOpened():
         raise HTTPException(status_code=500, detail="Cannot open source video")
@@ -233,7 +237,7 @@ def api_export_annotated_video(video_id: str):
         fps = 30.0
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or video.get("width") or 640)
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or video.get("height") or 360)
-    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    writer = cv2.VideoWriter(str(raw_out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
 
     def _hex_to_bgr(hx: str, default=(0, 200, 255)):
         s = (hx or "").lstrip("#")
@@ -282,6 +286,7 @@ def api_export_annotated_video(video_id: str):
         cap.release()
         writer.release()
 
+    transcode_to_h264(raw_out_path, out_path)
     return FileResponse(
         str(out_path),
         media_type="video/mp4",

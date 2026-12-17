@@ -270,10 +270,10 @@ class LitteringRule(BaseRule):
 
     rule_id = "builtin.littering"
     name = "亂丟垃圾行為分析 (人-物分離)"
-    description = "偵測物件曾靠近行人後留在原地靜止超過門檻秒數，且該行人已遠離或離開畫面時觸發警報。"
+    description = "偵測物件曾靠近行人後留在原地靜止超過門檻秒數，且該行人已遠離或離開畫面時觸發警報（COCO 預設類別：bottle/cup/backpack/handbag/suitcase；自訂權重可另填 bag,box,waste）。"
     params = {
         "person_class": "person",
-        "trash_classes": "bottle,cup,backpack,handbag,suitcase,bag,box,waste",
+        "trash_classes": "bottle,cup,backpack,handbag,suitcase",
         "roi_name": "",
         "min_conf": 0.25,
         "assoc_distance_px": 140,

@@ -465,19 +465,62 @@ def _default_sweep_grid(
     return grid
 
 
-def _estimate_run_yolo_ms(run_rec: Dict[str, Any], total_frames: int) -> float:
-    """Estimate actual YOLO + decode wall-clock time for a run for speedup comparison."""
+def _infer_run_source_stride(
+    run_rec: Dict[str, Any],
+    preloaded_frames: Optional[List[List[Tuple[int, float, List[Detection]]]]] = None,
+) -> int:
+    summary = run_rec.get("summary") or {}
+    snap = run_rec.get("config_snapshot") or {}
+    if summary.get("frame_stride"):
+        return max(1, int(summary["frame_stride"]))
+    if snap.get("frame_stride"):
+        return max(1, int(snap["frame_stride"]))
+    if preloaded_frames:
+        change_indices: List[int] = []
+        for frames in preloaded_frames:
+            if len(frames) < 12:
+                continue
+            prev_d: Optional[List[Any]] = None
+            for f_idx, _, dets in frames:
+                cur_d = [(d.cls_id, round(d.conf, 3), tuple(round(x, 1) for x in d.bbox)) for d in dets]
+                if prev_d is not None and cur_d != prev_d:
+                    change_indices.append(int(f_idx))
+                prev_d = cur_d
+        if len(change_indices) >= 10:
+            for candidate in (5, 3, 2):
+                aligned = sum(1 for fi in change_indices if fi % candidate == 0)
+                if aligned / len(change_indices) >= 0.95:
+                    return candidate
+    return 1
+
+
+def _resolve_run_yolo_timing(
+    run_rec: Dict[str, Any],
+    total_frames: int,
+    source_stride: int,
+) -> Tuple[float, str]:
+    """Return (single_pass_measured_or_est_yolo_ms_at_1x, timing_source).
+
+    Prefer exact recorded pure-YOLO inference time (excluding pauses & playback rate delays).
+    """
+    summary = run_rec.get("summary") or {}
+    yolo_ms = float(summary.get("yolo_infer_ms") or 0.0)
+    infer_calls = int(summary.get("infer_calls") or 0)
+    if yolo_ms > 0.0 and infer_calls > 0:
+        per_call_ms = yolo_ms / infer_calls
+        return round(per_call_ms * max(1, total_frames), 1), "measured_infer_ms"
+
     started = run_rec.get("started_at")
     finished = run_rec.get("finished_at")
     if started and finished:
         try:
             dt = (datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds()
             if dt > 0.05:
-                return round(dt * 1000.0, 1)
+                # Scale by source_stride to normalize back to 1x, clearly labeled as wall-clock estimate
+                return round(dt * 1000.0 * max(1, source_stride), 1), "wall_clock_estimate"
         except Exception:
             pass
-    # Fallback conservative CPU estimate (~80ms per frame)
-    return round(max(1.0, total_frames) * 80.0, 1)
+    return round(max(1.0, total_frames) * 80.0, 1), "heuristic_fallback"
 
 
 def _compute_average_precision(results: List[Dict[str, Any]]) -> float:
@@ -614,7 +657,9 @@ def _sweep_single_rule_on_preloaded(
 
     total_sweep_ms = round((time.perf_counter() - sweep_t0) * 1000.0, 2)
     avg_recompute_ms = round(total_sweep_ms / max(1, len(results)), 2)
-    est_yolo_single_ms = _estimate_run_yolo_ms(run_rec, total_frames)
+    source_stride = _infer_run_source_stride(run_rec, [item["frames"] for item in preloaded_raw])
+    est_yolo_1x_ms, timing_source = _resolve_run_yolo_timing(run_rec, total_frames, source_stride)
+    est_yolo_single_ms = round(est_yolo_1x_ms / max(1, source_stride), 1)
     est_yolo_sweep_ms = round(est_yolo_single_ms * len(results), 1)
     speedup_vs_yolo = round(est_yolo_sweep_ms / max(0.5, total_sweep_ms), 1)
     best = max(results, key=lambda x: (x["f1"], x["precision"], -x["fp"]))
@@ -634,11 +679,13 @@ def _sweep_single_rule_on_preloaded(
         ],
         "combo_count": len(results),
         "total_frames": total_frames,
+        "source_stride": source_stride,
         "gt_count": total_gts,
         "total_sweep_ms": total_sweep_ms,
         "avg_recompute_ms": avg_recompute_ms,
         "estimated_yolo_single_ms": est_yolo_single_ms,
         "estimated_yolo_sweep_ms": est_yolo_sweep_ms,
+        "yolo_timing_source": timing_source,
         "speedup_vs_yolo": speedup_vs_yolo,
         "best": best,
         "results": results,
@@ -833,7 +880,7 @@ def benchmark_run_strides(
     registry: RuleRegistry,
     strides: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    """Simulate stride trade-offs (1x/2x/3x/5x) over cached frames for WBS-A6 FPS vs recall table."""
+    """Analyze stride trade-offs (1x/2x/3x/5x) honestly separating measured inference timing from cached downsampling."""
     run_rec = get_run(run_id)
     if not run_rec:
         raise KeyError(f"Run not found: {run_id}")
@@ -859,12 +906,29 @@ def benchmark_run_strides(
         total_frames += len(parsed)
         cached_videos.append((v, parsed, gts))
 
-    est_single_ms = _estimate_run_yolo_ms(run_rec, total_frames)
+    source_stride = _infer_run_source_stride(run_rec, [frames for _, frames, _ in cached_videos])
+    est_1x_ms, timing_source = _resolve_run_yolo_timing(run_rec, total_frames, source_stride)
     baseline_alerts = 0
     rows: List[Dict[str, Any]] = []
 
     for stride in stride_list:
         s = max(1, int(stride))
+        if s < source_stride:
+            rows.append(
+                {
+                    "frame_stride": s,
+                    "yolo_calls": 0,
+                    "estimated_total_ms": None,
+                    "estimated_fps": None,
+                    "recompute_ms": 0.0,
+                    "total_alerts": None,
+                    "recall": None,
+                    "data_mode": "invalid_upsample",
+                    "note": f"原始快取為 {source_stride}x 抽幀，無法回推更密集的 {s}x",
+                }
+            )
+            continue
+
         t0 = time.perf_counter()
         total_alerts = 0
         tp = fp = fn = 0
@@ -905,14 +969,23 @@ def benchmark_run_strides(
             fp += m["fp"]
             fn += m["fn"]
 
-        if s == 1:
+        if baseline_alerts == 0 and total_alerts > 0:
             baseline_alerts = total_alerts
         recompute_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        est_yolo_ms = round(est_single_ms / s, 1)
+        est_yolo_ms = round(est_1x_ms / s, 1)
         est_fps = round((total_frames / max(0.001, est_yolo_ms / 1000.0)), 1) if total_frames > 0 else 0.0
         recall_vs_gt = round(tp / (tp + fn), 4) if (tp + fn) > 0 else (
             round(min(1.0, total_alerts / baseline_alerts), 4) if baseline_alerts > 0 else 1.0
         )
+        if s == source_stride and timing_source == "measured_infer_ms":
+            data_mode = "measured"
+            note = "實測純 YOLO 推論耗時（排除暫停與調速延遲）"
+        elif timing_source == "measured_infer_ms":
+            data_mode = "simulated_downsample"
+            note = f"由 {source_stride}x 快取降採樣模擬（依單幀實測 YOLO 耗時推估吞吐）"
+        else:
+            data_mode = "estimated_legacy"
+            note = f"舊版執行未紀錄純推論計時，依總耗時推估（基準抽幀 {source_stride}x）"
         rows.append(
             {
                 "frame_stride": s,
@@ -922,12 +995,16 @@ def benchmark_run_strides(
                 "recompute_ms": recompute_ms,
                 "total_alerts": total_alerts,
                 "recall": recall_vs_gt,
+                "data_mode": data_mode,
+                "note": note,
             }
         )
 
     return {
         "run_id": run_id,
         "imgsz": eff_project.get("imgsz", 640),
+        "source_stride": source_stride,
+        "yolo_timing_source": timing_source,
         "total_frames": total_frames,
         "rows": rows,
     }

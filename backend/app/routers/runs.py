@@ -1,9 +1,22 @@
-from typing import Any, Dict, Optional
+import copy
+import time
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from app.database import get_project, get_run, list_runs, list_videos, update_project, update_run, utc_now_iso
+from app.database import (
+    copy_ground_truth_to_video,
+    create_run,
+    create_video,
+    get_project,
+    get_run,
+    list_runs,
+    list_videos,
+    update_project,
+    update_run,
+    utc_now_iso,
+)
 from app.engine.cache import recompute_video_from_cache
 from app.engine.runner import _build_project_snapshot, run_manager
 from app.rules.loader import rule_registry
@@ -11,9 +24,15 @@ from app.rules.loader import rule_registry
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
+class RuleParamOverride(BaseModel):
+    rule_id: str
+    params: Dict[str, Any]
+
+
 class RecomputeRunRequest(BaseModel):
     rule_id: Optional[str] = None
     params: Optional[Dict[str, Any]] = None
+    overrides: Optional[List[RuleParamOverride]] = None
     sync_project: bool = True
 
 
@@ -85,7 +104,8 @@ def api_control_run(run_id: str, payload: ControlRunRequest):
 
 @router.post("/{run_id}/recompute")
 def api_recompute_run(run_id: str, payload: Optional[RecomputeRunRequest] = None):
-    """Re-evaluate all videos in a run using cached detections without re-running YOLO."""
+    """Re-evaluate cached detections into a NEW immutable run version without overwriting source snapshot/events."""
+    t0 = time.perf_counter()
     run_rec = get_run(run_id)
     if not run_rec:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -93,32 +113,95 @@ def api_recompute_run(run_id: str, payload: Optional[RecomputeRunRequest] = None
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    src_snap = copy.deepcopy(run_rec.get("config_snapshot") or {})
+    # Preserve original YOLO capture/inference metadata from the cached run, while pulling
+    # rules & ROIs from explicit overrides (or current project if plain recompute).
+    has_explicit_override = bool(
+        payload and ((payload.rule_id and payload.params is not None) or payload.overrides)
+    )
+    if has_explicit_override:
+        base_rules = copy.deepcopy(src_snap.get("rules") or project.get("rules", []))
+        base_rois = copy.deepcopy(src_snap.get("rois") if src_snap.get("rois") is not None else project.get("rois", []))
+    else:
+        base_rules = copy.deepcopy(project.get("rules", []))
+        base_rois = copy.deepcopy(project.get("rois", []))
+
+    effective_project = {**project, **src_snap, "rules": base_rules, "rois": base_rois}
+
+    override_items: List[Dict[str, Any]] = []
     if payload and payload.rule_id and payload.params is not None:
-        rules_cfg = list(project.get("rules", []))
-        for cfg in rules_cfg:
-            if cfg.get("rule_id") == payload.rule_id:
-                cfg.setdefault("params", {}).update(payload.params)
-        project["rules"] = rules_cfg
-        if payload.sync_project:
+        override_items.append({"rule_id": payload.rule_id, "params": payload.params})
+    if payload and payload.overrides:
+        for ov in payload.overrides:
+            override_items.append({"rule_id": ov.rule_id, "params": ov.params})
+
+    if override_items:
+        rules_cfg = copy.deepcopy(effective_project.get("rules", []))
+        for item in override_items:
+            for cfg in rules_cfg:
+                if cfg.get("rule_id") == item["rule_id"]:
+                    cfg.setdefault("params", {}).update(item["params"])
+        effective_project["rules"] = rules_cfg
+        if payload and payload.sync_project:
             update_project(project["id"], {"rules": rules_cfg})
 
+    new_snapshot = _build_project_snapshot(effective_project)
+    new_snapshot["parent_run_id"] = run_id
+
     rule_registry.reload()
-    videos = list_videos(run_id)
+    src_videos = list_videos(run_id)
+    new_run = create_run(
+        project_id=project["id"],
+        mode="recompute",
+        status="running",
+        config_snapshot=new_snapshot,
+    )
+
     total_alerts = 0
     results = []
-    for v in videos:
-        res = recompute_video_from_cache(v, project, rule_registry)
+    for src_v in src_videos:
+        cloned_v = create_video(
+            {
+                "run_id": new_run["id"],
+                "file_path": src_v["file_path"],
+                "filename": src_v["filename"],
+                "fps": src_v["fps"],
+                "width": src_v["width"],
+                "height": src_v["height"],
+                "total_frames": src_v["total_frames"],
+                "cache_path": src_v["cache_path"],
+                "thumbnail_path": src_v["thumbnail_path"],
+                "status": "completed",
+            }
+        )
+        copy_ground_truth_to_video(src_v["id"], cloned_v["id"])
+        res = recompute_video_from_cache(cloned_v, effective_project, rule_registry)
         total_alerts += res["alert_count"]
         results.append(res)
 
-    updated = update_run(
-        run_id,
-        finished_at=run_rec.get("finished_at") or utc_now_iso(),
-        summary={"video_count": len(videos), "total_alerts": total_alerts, "recomputed_at": utc_now_iso()},
-        config_snapshot=_build_project_snapshot(project),
+    src_summary = run_rec.get("summary") or {}
+    recompute_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    new_summary: Dict[str, Any] = {
+        "video_count": len(src_videos),
+        "total_alerts": total_alerts,
+        "parent_run_id": run_id,
+        "recomputed_at": utc_now_iso(),
+        "recompute_ms": recompute_ms,
+    }
+    for carry_key in ("frame_stride", "total_processed_frames", "infer_calls", "yolo_infer_ms"):
+        if carry_key in src_summary:
+            new_summary[carry_key] = src_summary[carry_key]
+
+    final_run = update_run(
+        new_run["id"],
+        status="completed",
+        finished_at=utc_now_iso(),
+        summary=new_summary,
+        config_snapshot=new_snapshot,
     )
     return {
-        "run": updated,
+        "run": final_run,
+        "parent_run_id": run_id,
         "total_alerts": total_alerts,
         "videos": results,
     }

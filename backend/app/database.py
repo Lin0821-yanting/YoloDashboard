@@ -316,10 +316,136 @@ def update_project(project_id: str, patch: Dict[str, Any], db_path: Optional[Pat
     return get_project(project_id, db_path)
 
 
-def delete_project(project_id: str, db_path: Optional[Path] = None) -> bool:
+def delete_project_with_cleanup(project_id: str, db_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Delete a project and remove unreferenced cache/thumbnail/export/upload files on disk."""
     with db_session(db_path) as conn:
+        proj = conn.execute("SELECT source_uri FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not proj:
+            return {"deleted": False, "deleted_files": 0}
+        source_uri = proj["source_uri"]
+
+        v_rows = conn.execute(
+            """
+            SELECT v.id, v.cache_path, v.thumbnail_path
+            FROM videos v
+            JOIN runs r ON r.id = v.run_id
+            WHERE r.project_id = ?
+            """,
+            (project_id,),
+        ).fetchall()
+        e_rows = conn.execute(
+            """
+            SELECT e.snapshot_path
+            FROM events e
+            JOIN videos v ON v.id = e.video_id
+            JOIN runs r ON r.id = v.run_id
+            WHERE r.project_id = ? AND e.snapshot_path IS NOT NULL
+            """,
+            (project_id,),
+        ).fetchall()
+
+        video_ids = [r["id"] for r in v_rows]
+        candidate_paths = set()
+        for r in v_rows:
+            if r["cache_path"]:
+                candidate_paths.add(r["cache_path"])
+            if r["thumbnail_path"]:
+                candidate_paths.add(r["thumbnail_path"])
+        for r in e_rows:
+            if r["snapshot_path"]:
+                candidate_paths.add(r["snapshot_path"])
+
         cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+        if not deleted:
+            return {"deleted": False, "deleted_files": 0}
+
+        remaining_refs = {
+            r[0] for r in conn.execute("SELECT cache_path FROM videos WHERE cache_path IS NOT NULL").fetchall()
+        } | {
+            r[0] for r in conn.execute("SELECT thumbnail_path FROM videos WHERE thumbnail_path IS NOT NULL").fetchall()
+        } | {
+            r[0] for r in conn.execute("SELECT snapshot_path FROM events WHERE snapshot_path IS NOT NULL").fetchall()
+        }
+        remaining_sources = {r[0] for r in conn.execute("SELECT source_uri FROM projects").fetchall()}
+
+    deleted_files = 0
+    for raw_path in candidate_paths:
+        if raw_path in remaining_refs:
+            continue
+        try:
+            p = Path(raw_path)
+            if p.exists() and p.is_file():
+                p.unlink()
+                deleted_files += 1
+        except OSError:
+            pass
+
+    if app_config.EXPORTS_DIR.exists():
+        for vid in video_ids:
+            for pattern in (f"annotated_{vid[:8]}*.mp4", f"alert_{vid[:8]}_*.mp4"):
+                for exp in app_config.EXPORTS_DIR.glob(pattern):
+                    try:
+                        exp.unlink()
+                        deleted_files += 1
+                    except OSError:
+                        pass
+
+    # Clean project upload folder if created under UPLOADS_DIR and not referenced elsewhere
+    if source_uri and source_uri not in remaining_sources:
+        try:
+            src_p = Path(source_uri).resolve()
+            uploads_root = app_config.UPLOADS_DIR.resolve()
+            if src_p.is_relative_to(uploads_root) and src_p != uploads_root:
+                target_dir = src_p if src_p.name.startswith("project_") else src_p.parent
+                if target_dir.is_relative_to(uploads_root) and target_dir != uploads_root and target_dir.exists():
+                    import shutil
+
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                    deleted_files += 1
+        except OSError:
+            pass
+
+    return {"deleted": True, "deleted_files": deleted_files}
+
+
+def delete_project(project_id: str, db_path: Optional[Path] = None) -> bool:
+    return bool(delete_project_with_cleanup(project_id, db_path=db_path)["deleted"])
+
+
+def copy_ground_truth_to_video(
+    src_video_id: str,
+    dst_video_id: str,
+    db_path: Optional[Path] = None,
+) -> int:
+    """Clone ground truth events from a parent run's video to a recomputed run's video."""
+    now = utc_now_iso()
+    copied = 0
+    with db_session(db_path) as conn:
+        rows = conn.execute(
+            "SELECT label, start_sec, end_sec, start_frame, end_frame, note FROM ground_truth_events WHERE video_id = ?",
+            (src_video_id,),
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                """
+                INSERT INTO ground_truth_events (id, video_id, label, start_sec, end_sec, start_frame, end_frame, note, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    dst_video_id,
+                    r["label"],
+                    float(r["start_sec"]),
+                    float(r["end_sec"]),
+                    int(r["start_frame"]),
+                    int(r["end_frame"]),
+                    r["note"] or "",
+                    now,
+                ),
+            )
+            copied += 1
+    return copied
 
 
 # --- Run CRUD ---

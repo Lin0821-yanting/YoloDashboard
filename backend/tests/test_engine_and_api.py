@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.7.2"
+        assert health["version"] == app_config.APP_VERSION
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
@@ -236,8 +236,15 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
             },
         )
         recomp = client.post(f"/api/runs/{run_id}/recompute").json()
+        new_run_id = recomp["run"]["id"]
+        assert new_run_id != run_id
+        assert recomp["parent_run_id"] == run_id
         assert recomp["total_alerts"] == 0
-        assert len(client.get(f"/api/runs/{run_id}/videos?only_alerts=true").json()["videos"]) == 0
+        assert len(client.get(f"/api/runs/{new_run_id}/videos?only_alerts=true").json()["videos"]) == 0
+        # Original run snapshot & alert count must remain immutable
+        assert len(client.get(f"/api/runs/{run_id}/videos?only_alerts=true").json()["videos"]) == 1
+        orig_run = client.get(f"/api/runs/{run_id}").json()["run"]
+        assert orig_run["config_snapshot"]["rules"][0]["params"]["min_count"] == 1
 
 
 def test_image_ops_and_predict_endpoints(isolated_env, monkeypatch):
@@ -1141,6 +1148,127 @@ def test_academic_strict_tiou_and_spotting_matching():
         {"recall": 1.0, "precision": 0.5},
     ])
     assert 0.8 <= ap <= 0.85
+
+
+def test_audit_fixes_validation_cleanup_browse_404_h264_and_ast(isolated_env, monkeypatch):
+    """Verify blank project rejection, browse allowlist, 404 on unknown run, H.264 MP4, AST guards & project file cleanup."""
+    import os
+    from app.rules.base import Detection
+
+    vid_dir = isolated_env / "cleanup_vids"
+    vid_dir.mkdir(parents=True, exist_ok=True)
+    _make_sample_video(vid_dir / "sample.mp4", num_frames=12, fps=10.0)
+
+    def fake_infer(model_path, frame, conf=0.25, tracker="bytetrack.yaml", imgsz=640, session_key=None):
+        return [Detection(cls_id=0, cls_name="person", conf=0.9, bbox=(40.0, 40.0, 120.0, 160.0), track_id=1)]
+
+    monkeypatch.setattr(inference_engine, "reset_tracker", lambda model_path, session_key=None: None)
+    monkeypatch.setattr(inference_engine, "infer_frame", fake_infer)
+
+    with TestClient(app) as client:
+        # 1. Reject blank project names / model / uri
+        blank_res = client.post(
+            "/api/projects",
+            json={
+                "name": "   ",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(vid_dir),
+            },
+        )
+        assert blank_res.status_code == 422
+
+        # 2. Unknown run IDs return 404 instead of 200 empty arrays
+        assert client.get("/api/runs/missing-run-id/videos").status_code == 404
+        assert client.get("/api/runs/missing-run-id").status_code == 404
+        assert client.get("/api/runs/missing-run-id/export-gt").status_code == 404
+
+        # 3. Restrict filesystem browse away from OS system folders
+        restricted_target = "C:\\Windows" if os.name == "nt" else "/etc"
+        browse_denied = client.get("/api/projects/utils/browse", params={"path": restricted_target})
+        assert browse_denied.status_code == 403
+
+        # 4. Tightened AST guard rejects import os, getattr, and dunder access
+        for bad_code in (
+            "import os\nx = os.getcwd()\n",
+            "x = getattr({}, '__class__')\n",
+            "x = ().__class__.__bases__\n",
+        ):
+            res = client.put("/api/rules/file", json={"filename": "unsafe_test.py", "content": bad_code})
+            assert res.status_code == 400
+
+        # 5. Create project -> run with frame_stride=3 -> verify benchmark & H.264 MP4 -> delete cleans ALL files
+        proj = client.post(
+            "/api/projects",
+            json={
+                "name": "Cleanup & Stride Test",
+                "model_path": "yolo11n.pt",
+                "source_type": "folder",
+                "source_uri": str(vid_dir),
+                "frame_stride": 3,
+                "rules": [
+                    {
+                        "rule_id": "builtin.threshold_filter",
+                        "enabled": True,
+                        "params": {"target_classes": "person", "min_conf": 0.5, "min_count": 1, "consecutive_frames": 2},
+                    }
+                ],
+            },
+        ).json()["project"]
+        assert client.patch(f"/api/projects/{proj['id']}", json={"name": "  "}).status_code == 400
+
+        run_id = client.post("/api/runs/start", json={"project_id": proj["id"]}).json()["run"]["id"]
+        for _ in range(50):
+            r = client.get(f"/api/runs/{run_id}").json()["run"]
+            if r["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        assert r["status"] == "completed"
+        assert r["summary"]["frame_stride"] == 3
+        assert r["summary"]["infer_calls"] == 4
+
+        # Benchmark must not fabricate 1x from 3x cache
+        bm = client.get(f"/api/runs/{run_id}/benchmark").json()
+        assert bm["source_stride"] == 3
+        row_1x = next(row for row in bm["rows"] if row["frame_stride"] == 1)
+        assert row_1x["data_mode"] == "invalid_upsample"
+        assert row_1x["recall"] is None
+
+        vid = client.get(f"/api/runs/{run_id}/videos").json()["videos"][0]
+        cache_p = Path(vid["cache_path"])
+        thumb_p = Path(vid["thumbnail_path"])
+        assert cache_p.exists() and thumb_p.exists()
+
+        # Portable GT export/import across runs
+        client.post(
+            f"/api/videos/{vid['id']}/ground-truth",
+            json={"label": "builtin.threshold_filter", "start_sec": 0.1, "end_sec": 0.8},
+        )
+        exported_gt = client.get(f"/api/runs/{run_id}/export-gt").json()
+        assert exported_gt["count"] == 1
+
+        # Recompute creates new immutable run and clones GTs cleanly
+        recomp = client.post(
+            f"/api/runs/{run_id}/recompute",
+            json={"rule_id": "builtin.threshold_filter", "params": {"consecutive_frames": 2}},
+        ).json()
+        recomp_run_id = recomp["run"]["id"]
+        assert recomp_run_id != run_id
+        assert client.get(f"/api/runs/{recomp_run_id}/export-gt").json()["count"] == 1
+
+        # Export annotated MP4 -> H.264 avc1 when FFmpeg binary is available
+        exp_res = client.get(f"/api/videos/{vid['id']}/export-annotated")
+        assert exp_res.status_code == 200
+        assert b"avc1" in exp_res.content
+
+        # Delete project -> cache, thumbnail, and exported MP4 files must be deleted
+        del_res = client.delete(f"/api/projects/{proj['id']}").json()
+        assert del_res["deleted"] is True
+        assert del_res["deleted_files"] >= 3
+        assert not cache_p.exists()
+        assert not thumb_p.exists()
+        assert not list(app_config.EXPORTS_DIR.glob(f"annotated_{vid['id'][:8]}*.mp4"))
+
 
 
 

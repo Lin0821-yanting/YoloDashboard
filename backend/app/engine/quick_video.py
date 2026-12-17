@@ -17,6 +17,7 @@ from app.engine.image_ops import (
     resolve_model_identifier,
 )
 from app.engine.inference import inference_engine
+from app.engine.video_codec import transcode_to_h264
 
 
 class QuickVideoSession:
@@ -47,6 +48,8 @@ class QuickVideoSession:
         app_config.ensure_directories()
         self.annotated_mp4_path = app_config.EXPORTS_DIR / f"quick_{session_id}_annotated.mp4"
         self.preprocessed_mp4_path = app_config.EXPORTS_DIR / f"quick_{session_id}_preprocessed.mp4"
+        self._annotated_raw_path = app_config.EXPORTS_DIR / f"quick_{session_id}_annotated.raw.mp4"
+        self._preprocessed_raw_path = app_config.EXPORTS_DIR / f"quick_{session_id}_preprocessed.raw.mp4"
 
         self._lock = threading.Lock()
         self._replay_cap_lock = threading.Lock()
@@ -371,9 +374,9 @@ class QuickVideoSession:
                 self.height = h
 
                 if annotated_writer is None:
-                    annotated_writer = cv2.VideoWriter(str(self.annotated_mp4_path), fourcc, fps, (w, h))
+                    annotated_writer = cv2.VideoWriter(str(self._annotated_raw_path), fourcc, fps, (w, h))
                 if preprocessed_writer is None:
-                    preprocessed_writer = cv2.VideoWriter(str(self.preprocessed_mp4_path), fourcc, fps, (w, h))
+                    preprocessed_writer = cv2.VideoWriter(str(self._preprocessed_raw_path), fourcc, fps, (w, h))
 
                 res = self._infer_single_frame(model, frame)
 
@@ -471,6 +474,15 @@ class QuickVideoSession:
                         time.sleep(min(remain, 0.5))
 
                 frame_idx += 1
+
+            if annotated_writer is not None:
+                annotated_writer.release()
+                annotated_writer = None
+            if preprocessed_writer is not None:
+                preprocessed_writer.release()
+                preprocessed_writer = None
+            transcode_to_h264(self._annotated_raw_path, self.annotated_mp4_path)
+            transcode_to_h264(self._preprocessed_raw_path, self.preprocessed_mp4_path)
 
             status = "stopped" if self._stop_flag else "completed"
             with self._lock:
