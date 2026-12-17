@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Pentagon, Slash, Trash2 } from "lucide-react";
 import { CanvasOverlay } from "./CanvasOverlay";
 import { RoiItem } from "../types";
@@ -13,6 +13,7 @@ interface RoiEditorPanelProps {
   defaultRoiName?: string;
   onFetchPreview?: () => void;
   fetchingPreview?: boolean;
+  triggerDrawSignal?: { mode: "polygon" | "line"; seq: number } | null;
 }
 
 export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
@@ -24,9 +25,17 @@ export const RoiEditorPanel: React.FC<RoiEditorPanelProps> = ({
   defaultRoiName = "zone_a",
   onFetchPreview,
   fetchingPreview = false,
+  triggerDrawSignal = null,
 }) => {
   const [drawMode, setDrawMode] = useState<"none" | "polygon" | "line">("none");
   const [roiName, setRoiName] = useState(() => getNextRoiName(rois, "polygon") || defaultRoiName);
+
+  useEffect(() => {
+    if (triggerDrawSignal) {
+      setRoiName(getNextRoiName(rois, triggerDrawSignal.mode));
+      setDrawMode(triggerDrawSignal.mode);
+    }
+  }, [triggerDrawSignal?.seq]);
 
   const handleFinishDraw = (points: [number, number][]) => {
     const modeType = drawMode === "line" ? "line" : "polygon";

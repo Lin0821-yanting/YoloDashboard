@@ -11,6 +11,7 @@ interface PreprocessOpsPanelProps {
   onPreview?: () => void;
   previewLoading?: boolean;
   hasSource?: boolean;
+  alwaysExpanded?: boolean;
 }
 
 export const PreprocessOpsPanel: React.FC<PreprocessOpsPanelProps> = ({
@@ -21,8 +22,9 @@ export const PreprocessOpsPanel: React.FC<PreprocessOpsPanelProps> = ({
   onPreview,
   previewLoading = false,
   hasSource = false,
+  alwaysExpanded = false,
 }) => {
-  const [expanded, setExpanded] = useState(ops.length > 0);
+  const [expanded, setExpanded] = useState(alwaysExpanded || ops.length > 0);
   const [catalog, setCatalog] = useState<ImageOpCatalogItem[]>([]);
   const [selectedOp, setSelectedOp] = useState("clahe");
 
@@ -93,31 +95,33 @@ export const PreprocessOpsPanel: React.FC<PreprocessOpsPanelProps> = ({
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/70">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-xs text-slate-700 hover:bg-slate-100/70"
-      >
-        <span className="flex items-center gap-1.5 font-semibold text-slate-800">
-          <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-          <span>影片影像前處理管線</span>
-        </span>
-        <span className="flex items-center gap-2 text-[11px] text-slate-500">
-          <span
-            className={`rounded-full px-2 py-0.5 font-medium ${
-              enabledCount > 0
-                ? "bg-indigo-100 text-indigo-700"
-                : "bg-slate-200/70 text-slate-500"
-            }`}
-          >
-            {enabledCount > 0 ? `已啟用 ${enabledCount} 項` : "未啟用 · 原圖推論"}
+      {!alwaysExpanded && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-between px-3 py-2 text-xs text-slate-700 hover:bg-slate-100/70"
+        >
+          <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
+            <span>影片影像前處理管線</span>
           </span>
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-        </span>
-      </button>
+          <span className="flex items-center gap-2 text-[11px] text-slate-500">
+            <span
+              className={`rounded-full px-2 py-0.5 font-medium ${
+                enabledCount > 0
+                  ? "bg-indigo-100 text-indigo-700"
+                  : "bg-slate-200/70 text-slate-500"
+              }`}
+            >
+              {enabledCount > 0 ? `已啟用 ${enabledCount} 項` : "未啟用 · 原圖推論"}
+            </span>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </span>
+        </button>
+      )}
 
-      {expanded && (
-        <div className="space-y-3 border-t border-slate-200 bg-white p-3 text-xs">
+      {(alwaysExpanded || expanded) && (
+        <div className={`space-y-3 bg-white p-3 text-xs ${alwaysExpanded ? "rounded-xl" : "border-t border-slate-200"}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-slate-500">
               依序對每幀影片套用 OpenCV 前處理（如 CLAHE 提亮、高斯去噪、銳化、侵蝕膨脹）後再送入 YOLO 辨識。
