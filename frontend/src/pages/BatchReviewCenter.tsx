@@ -694,6 +694,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       "builtin.line_crossing": "人流越線",
       "builtin.threshold_filter": "目標防抖",
       "builtin.object_relation": "物件配對",
+      "builtin.littering": "亂丟物品 (內建)",
       "custom.littering": "亂丟物品",
       alert: "通用 (全規則)",
     };
@@ -758,7 +759,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           .join(" | ")
       : "";
     setBannerMsg(
-      `嚴謹評估 (tIoU≥${ev.iou_threshold}, ±${ev.tolerance_sec}s)：Precision ${(ev.precision * 100).toFixed(
+      `區間重疊評估 (tIoU≥${ev.iou_threshold}, ±${ev.tolerance_sec}s)：Precision ${(ev.precision * 100).toFixed(
         1
       )}% · Recall ${(ev.recall * 100).toFixed(1)}% · F1 ${(ev.f1 * 100).toFixed(1)}%` +
         (ev.mean_tiou ? ` · 平均重疊 ${ev.mean_tiou.toFixed(2)}` : "") +
@@ -775,32 +776,23 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     setRecomputing(true);
     setBannerMsg("");
     try {
-      let lastAlerts = 0;
-      if (Array.isArray(override)) {
-        for (const item of override) {
-          const r = await api.recomputeRun(selectedRunId, {
-            rule_id: item.ruleId,
-            params: item.params,
+      const payload = Array.isArray(override)
+        ? {
+            overrides: override.map((it) => ({ rule_id: it.ruleId, params: it.params })),
             sync_project: true,
-          });
-          lastAlerts = r.total_alerts;
-        }
-      } else {
-        const res = await api.recomputeRun(
-          selectedRunId,
-          override
-            ? { rule_id: override.ruleId, params: override.params, sync_project: true }
-            : undefined
-        );
-        lastAlerts = res.total_alerts;
-      }
-      setBannerMsg(`已免重跑 YOLO 完成邏輯重算！最新異常事件總數：${lastAlerts}`);
-      await loadVideos(selectedRunId, onlyAlerts);
-      if (currentVideoId) {
-        const pb = await api.getVideoPlayback(currentVideoId);
-        setPlayback(pb);
-      }
-      await refreshEvaluation(selectedRunId);
+          }
+        : override
+        ? { rule_id: override.ruleId, params: override.params, sync_project: true }
+        : undefined;
+      const res = await api.recomputeRun(selectedRunId, payload);
+      const nextRunId = res.run?.id || selectedRunId;
+      await loadRuns();
+      onSelectRunId(nextRunId);
+      await loadVideos(nextRunId, onlyAlerts);
+      await refreshEvaluation(nextRunId);
+      setBannerMsg(
+        `已保留原批次 #${selectedRunId.slice(0, 6)} 不可變快照，並建立重算新版本 #${nextRunId.slice(0, 6)}！最新事件數：${res.total_alerts}（可點擊「對比」檢視差異）`
+      );
     } catch (e) {
       setBannerMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -822,7 +814,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
             {runs.length === 0 && <option value="">尚無執行紀錄</option>}
             {runs.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.started_at.slice(0, 19).replace("T", " ")} · {r.mode} · {r.status}
+                #{r.id.slice(0, 6)} · {r.started_at.slice(0, 19).replace("T", " ")} · {r.mode} · {r.status}
               </option>
             ))}
           </select>

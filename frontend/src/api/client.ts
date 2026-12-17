@@ -180,9 +180,14 @@ export const api = {
     }),
   recomputeRun: (
     runId: string,
-    payload?: { rule_id?: string; params?: Record<string, unknown>; sync_project?: boolean }
+    payload?: {
+      rule_id?: string;
+      params?: Record<string, unknown>;
+      overrides?: { rule_id: string; params: Record<string, unknown> }[];
+      sync_project?: boolean;
+    }
   ) =>
-    apiFetch<{ run: RunRecord; total_alerts: number }>(`/api/runs/${runId}/recompute`, {
+    apiFetch<{ run: RunRecord; parent_run_id?: string; total_alerts: number }>(`/api/runs/${runId}/recompute`, {
       method: "POST",
       body: payload ? JSON.stringify(payload) : undefined,
     }),

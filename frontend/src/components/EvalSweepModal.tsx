@@ -28,8 +28,13 @@ const RULE_COLOR_MAP: Record<string, { label: string; stroke: string; badge: str
     stroke: "#0284c7",
     badge: "border-sky-200 bg-sky-50 text-sky-800",
   },
-  "custom.littering": {
+  "builtin.littering": {
     label: "亂丟物品 (人-物)",
+    stroke: "#e11d48",
+    badge: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+  "custom.littering": {
+    label: "亂丟物品 (自訂)",
     stroke: "#e11d48",
     badge: "border-rose-200 bg-rose-50 text-rose-800",
   },
@@ -336,9 +341,9 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
   const renderAcademicCriteriaBar = () => (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-[11px]">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-bold text-zinc-700">學術評估嚴謹度：</span>
+        <span className="font-bold text-zinc-700">區間配對嚴謹度：</span>
         {[
-          { label: "嚴謹學術 (tIoU ≥ 0.5 · 0s)", iou: 0.5, tol: 0.0 },
+          { label: "嚴格重疊 (tIoU ≥ 0.5 · 0s)", iou: 0.5, tol: 0.0 },
           { label: "標準區間 (tIoU ≥ 0.3 · 0s)", iou: 0.3, tol: 0.0 },
           { label: "寬容邊界 (tIoU ≥ 0.1 · ±0.5s)", iou: 0.1, tol: 0.5 },
         ].map((preset) => {
@@ -400,7 +405,7 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-bold text-zinc-900">參數掃描 PR 曲線與學術量化分析</h2>
+            <h2 className="text-sm font-bold text-zinc-900">參數網格掃描、PR 分佈圖與跳幀基準分析</h2>
             <div className="inline-flex rounded-full border border-zinc-200 bg-zinc-100/80 p-0.5 text-xs">
               <button
                 onClick={() => setActiveTab("sweep_all")}
@@ -461,7 +466,7 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
                     全規則同步並列掃描（ROI 停留 ✕ 人流越線 獨立對比各自 GT）
                   </div>
                   <p className="mt-0.5 text-[11px] text-zinc-500">
-                    依嚴謹學術標準同時為所有啟用規則繪製 PR 曲線與計算 Interpolated AP；區間型以嚴格 tIoU 評分，越線以瞬時 Spotting 視窗判定。
+                    針對每條啟用規則獨立比對各自 GT 繪製網格參數 PR 分佈圖並計算網格 PR 單調包絡面積 (Grid-PR AUC)；區間型採 tIoU，越線採瞬時窗落點判定。
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -490,7 +495,7 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3">
                       <div className="flex items-center gap-1 text-[11px] font-semibold text-indigo-700">
-                        <Zap className="h-3.5 w-3.5" /> Macro-AP (平均精確度)
+                        <Zap className="h-3.5 w-3.5" /> Macro Grid-AUC (網格包絡面積)
                       </div>
                       <div className="mt-1 font-mono text-lg font-extrabold text-indigo-900">
                         {(allSweepData.macro_ap * 100).toFixed(1)}%
@@ -716,13 +721,14 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3">
                       <div className="flex items-center gap-1 text-[11px] font-semibold text-indigo-700">
-                        <Zap className="h-3.5 w-3.5" /> 加速 / AP 分數
+                        <Zap className="h-3.5 w-3.5" /> 網格 PR 包絡面積 / 預估省時
                       </div>
                       <div className="mt-1 font-mono text-lg font-extrabold text-indigo-900">
-                        {((sweepData.ap || 0) * 100).toFixed(1)}% AP
+                        {((sweepData.ap || 0) * 100).toFixed(1)}% Grid-AUC
                       </div>
                       <div className="font-mono text-[10px] text-indigo-700/80">
-                        {sweepData.speedup_vs_yolo}x 快 ({sweepData.combo_count} 組 {(sweepData.total_sweep_ms / 1000).toFixed(2)}s)
+                        {sweepData.speedup_vs_yolo}x ({sweepData.combo_count} 組 {(sweepData.total_sweep_ms / 1000).toFixed(2)}s ·{" "}
+                        {sweepData.yolo_timing_source === "measured_infer_ms" ? "依實測純 YOLO" : "依總耗時推估"})
                       </div>
                     </div>
                     <div className="rounded-xl border border-zinc-200 bg-white p-3">
@@ -854,41 +860,87 @@ export const EvalSweepModal: React.FC<EvalSweepModalProps> = ({
               </div>
 
               {benchData && (
-                <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-                  <table className="w-full text-left font-mono text-xs">
-                    <thead className="border-b border-zinc-100 bg-zinc-50 text-[11px] text-zinc-500">
-                      <tr>
-                        <th className="px-4 py-2.5">跳幀倍率</th>
-                        <th className="px-4 py-2.5">YOLO 推論次數</th>
-                        <th className="px-4 py-2.5">預估有效 FPS</th>
-                        <th className="px-4 py-2.5">邏輯重算耗時</th>
-                        <th className="px-4 py-2.5">觸發警報數</th>
-                        <th className="px-4 py-2.5">召回保留率</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100">
-                      {benchData.rows.map((row) => (
-                        <tr key={row.frame_stride} className="hover:bg-zinc-50">
-                          <td className="px-4 py-2.5 font-bold text-zinc-900">每 {row.frame_stride} 幀辨識 1 次</td>
-                          <td className="px-4 py-2.5">{row.yolo_calls}</td>
-                          <td className="px-4 py-2.5 font-semibold text-indigo-700">{row.estimated_fps} FPS</td>
-                          <td className="px-4 py-2.5">{row.recompute_ms} ms</td>
-                          <td className="px-4 py-2.5">{row.total_alerts}</td>
-                          <td className="px-4 py-2.5">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                row.recall >= 0.9
-                                  ? "bg-emerald-500/10 text-emerald-700"
-                                  : "bg-amber-500/10 text-amber-800"
-                              }`}
-                            >
-                              {(row.recall * 100).toFixed(1)}%
-                            </span>
-                          </td>
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-[11px] text-zinc-600">
+                    <span>
+                      基準來源：<strong className="text-zinc-900">source_stride = {benchData.source_stride ?? 1}x</strong> ·
+                      計時依據：
+                      <strong className="text-indigo-700">
+                        {benchData.yolo_timing_source === "measured_infer_ms"
+                          ? "實測純 YOLO 推論耗時（已排除暫停與調速延遲）"
+                          : "舊版批次總耗時推估（含影像解碼與等待時間）"}
+                      </strong>
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      imgsz={benchData.imgsz} · {benchData.total_frames} 幀
+                    </span>
+                  </div>
+                  <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+                    <table className="w-full text-left font-mono text-xs">
+                      <thead className="border-b border-zinc-100 bg-zinc-50 text-[11px] text-zinc-500">
+                        <tr>
+                          <th className="px-3.5 py-2.5">跳幀倍率</th>
+                          <th className="px-3.5 py-2.5">性質標註</th>
+                          <th className="px-3.5 py-2.5">推論次數</th>
+                          <th className="px-3.5 py-2.5">有效吞吐 FPS</th>
+                          <th className="px-3.5 py-2.5">邏輯重算耗時</th>
+                          <th className="px-3.5 py-2.5">事件數</th>
+                          <th className="px-3.5 py-2.5">召回保留率</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100">
+                        {benchData.rows.map((row) => {
+                          const modeLabel =
+                            row.data_mode === "measured"
+                              ? { text: "實測", cls: "bg-emerald-500/15 text-emerald-800" }
+                              : row.data_mode === "simulated_downsample"
+                              ? { text: "降採樣模擬", cls: "bg-indigo-500/10 text-indigo-700" }
+                              : row.data_mode === "invalid_upsample"
+                              ? { text: "不可回推", cls: "bg-zinc-200 text-zinc-600" }
+                              : { text: "推估", cls: "bg-amber-500/10 text-amber-800" };
+                          return (
+                            <tr key={row.frame_stride} className="hover:bg-zinc-50" title={row.note || ""}>
+                              <td className="px-3.5 py-2.5 font-bold text-zinc-900">
+                                {row.frame_stride}x（每 {row.frame_stride} 幀 1 次）
+                              </td>
+                              <td className="px-3.5 py-2.5 font-sans">
+                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${modeLabel.cls}`}>
+                                  {modeLabel.text}
+                                </span>
+                              </td>
+                              <td className="px-3.5 py-2.5">
+                                {row.data_mode === "invalid_upsample" ? "--" : row.yolo_calls}
+                              </td>
+                              <td className="px-3.5 py-2.5 font-semibold text-indigo-700">
+                                {row.estimated_fps != null ? `${row.estimated_fps} FPS` : "--"}
+                              </td>
+                              <td className="px-3.5 py-2.5">
+                                {row.data_mode === "invalid_upsample" ? "--" : `${row.recompute_ms} ms`}
+                              </td>
+                              <td className="px-3.5 py-2.5">
+                                {row.total_alerts != null ? row.total_alerts : "--"}
+                              </td>
+                              <td className="px-3.5 py-2.5">
+                                {row.recall != null ? (
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                      row.recall >= 0.9
+                                        ? "bg-emerald-500/10 text-emerald-700"
+                                        : "bg-amber-500/10 text-amber-800"
+                                    }`}
+                                  >
+                                    {(row.recall * 100).toFixed(1)}%
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-zinc-400">快取較疏</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </>

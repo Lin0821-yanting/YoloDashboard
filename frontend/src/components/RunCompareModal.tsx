@@ -63,7 +63,7 @@ export const RunCompareModal: React.FC<RunCompareModalProps> = ({
               >
                 {runs.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.started_at.slice(0, 19).replace("T", " ")} · {r.status}
+                    #{r.id.slice(0, 6)} · {r.started_at.slice(0, 19).replace("T", " ")} · {r.mode} · {r.status}
                   </option>
                 ))}
               </select>
@@ -77,7 +77,7 @@ export const RunCompareModal: React.FC<RunCompareModalProps> = ({
               >
                 {runs.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.started_at.slice(0, 19).replace("T", " ")} · {r.status}
+                    #{r.id.slice(0, 6)} · {r.started_at.slice(0, 19).replace("T", " ")} · {r.mode} · {r.status}
                   </option>
                 ))}
               </select>

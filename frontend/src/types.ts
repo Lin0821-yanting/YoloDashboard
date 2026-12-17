@@ -448,11 +448,13 @@ export interface SweepResult {
   available_rules?: { rule_id: string; params: Record<string, string | number | boolean> }[];
   combo_count: number;
   total_frames: number;
+  source_stride?: number;
   gt_count: number;
   total_sweep_ms: number;
   avg_recompute_ms: number;
   estimated_yolo_single_ms: number;
   estimated_yolo_sweep_ms: number;
+  yolo_timing_source?: string;
   speedup_vs_yolo: number;
   best: SweepPoint;
   results: SweepPoint[];
@@ -490,15 +492,19 @@ export interface CompareRunsResult {
 export interface StrideBenchmarkResult {
   run_id: string;
   imgsz: number;
+  source_stride?: number;
+  yolo_timing_source?: string;
   total_frames: number;
   rows: {
     frame_stride: number;
     yolo_calls: number;
-    estimated_total_ms: number;
-    estimated_fps: number;
+    estimated_total_ms: number | null;
+    estimated_fps: number | null;
     recompute_ms: number;
-    total_alerts: number;
-    recall: number;
+    total_alerts: number | null;
+    recall: number | null;
+    data_mode?: string;
+    note?: string;
   }[];
 }
 
