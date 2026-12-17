@@ -367,6 +367,16 @@ export interface GroundTruthEvent {
   created_at: string;
 }
 
+export interface MatchDetailItem {
+  pred_idx?: number;
+  gt_idx?: number;
+  pred_id?: string;
+  gt_id?: string;
+  tiou: number;
+  method?: string;
+  rule_id?: string;
+}
+
 export interface RunEvaluationResult {
   run_id: string;
   rule_id?: string | null;
@@ -380,11 +390,13 @@ export interface RunEvaluationResult {
   precision: number;
   recall: number;
   f1: number;
+  mean_tiou?: number;
   iou_threshold: number;
   tolerance_sec: number;
   tp_pred_ids: string[];
   fp_pred_ids: string[];
   fn_gt_ids: string[];
+  match_details?: MatchDetailItem[];
   per_video: {
     video_id: string;
     filename: string;
@@ -430,6 +442,9 @@ export interface SweepResult {
   param_keys: string[];
   default_grid?: Record<string, (string | number | boolean)[]>;
   conf_threshold?: number;
+  iou_threshold?: number;
+  tolerance_sec?: number;
+  ap?: number;
   available_rules?: { rule_id: string; params: Record<string, string | number | boolean> }[];
   combo_count: number;
   total_frames: number;
@@ -441,6 +456,18 @@ export interface SweepResult {
   speedup_vs_yolo: number;
   best: SweepPoint;
   results: SweepPoint[];
+}
+
+export interface MultiRuleSweepResult {
+  run_id: string;
+  conf_threshold: number;
+  iou_threshold: number;
+  tolerance_sec: number;
+  total_frames: number;
+  total_sweep_ms: number;
+  macro_ap: number;
+  macro_f1: number;
+  sweeps: SweepResult[];
 }
 
 export interface CompareRunsResult {

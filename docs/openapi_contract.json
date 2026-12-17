@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloDashboard",
-    "version": "0.7.0"
+    "version": "0.7.1"
   },
   "paths": {
     "/api/projects": {
@@ -1470,7 +1470,7 @@
               "type": "number",
               "maximum": 1.0,
               "minimum": 0.0,
-              "default": 0.05,
+              "default": 0.5,
               "title": "Iou Threshold"
             }
           },
@@ -1482,7 +1482,7 @@
               "type": "number",
               "maximum": 10.0,
               "minimum": 0.0,
-              "default": 1.0,
+              "default": 0.0,
               "title": "Tolerance Sec"
             }
           }
@@ -1548,7 +1548,7 @@
               "type": "number",
               "maximum": 1.0,
               "minimum": 0.0,
-              "default": 0.05,
+              "default": 0.5,
               "title": "Iou Threshold"
             }
           },
@@ -1560,7 +1560,7 @@
               "type": "number",
               "maximum": 10.0,
               "minimum": 0.0,
-              "default": 1.0,
+              "default": 0.0,
               "title": "Tolerance Sec"
             }
           }
@@ -1594,6 +1594,56 @@
         ],
         "summary": "Api Sweep Run",
         "operationId": "api_sweep_run_api_runs__run_id__sweep_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SweepRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/sweep-all": {
+      "post": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Api Sweep All Rules",
+        "operationId": "api_sweep_all_rules_api_runs__run_id__sweep_all_post",
         "parameters": [
           {
             "name": "run_id",
@@ -2850,13 +2900,17 @@
           },
           "iou_threshold": {
             "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
             "title": "Iou Threshold",
-            "default": 0.05
+            "default": 0.5
           },
           "tolerance_sec": {
             "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.0,
             "title": "Tolerance Sec",
-            "default": 1.0
+            "default": 0.0
           }
         },
         "type": "object",

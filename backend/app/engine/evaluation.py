@@ -17,16 +17,26 @@ from app.rules.base import Detection
 from app.rules.loader import RuleRegistry
 
 
+def _is_point_event(item: Dict[str, Any], rule_id_hint: Optional[str] = None) -> bool:
+    rid = (rule_id_hint or item.get("rule_id") or infer_rule_id(item.get("rule_name", ""))).strip()
+    if rid == "builtin.line_crossing":
+        return True
+    p_s = float(item.get("start_sec", 0.0))
+    p_e = float(item.get("end_sec", p_s))
+    return (p_e - p_s) <= 0.15 and "越線" in str(item.get("rule_name", ""))
+
+
 def _temporal_iou_with_tolerance(
     p_start: float,
     p_end: float,
     g_start: float,
     g_end: float,
-    tolerance_sec: float = 1.0,
+    tolerance_sec: float = 0.0,
 ) -> float:
-    """Compute temporal IoU using an optional boundary tolerance window."""
-    ps = max(0.0, float(p_start) - tolerance_sec)
-    pe = max(ps, float(p_end) + tolerance_sec)
+    """Compute strict temporal IoU (with optional symmetric boundary tolerance)."""
+    tol = max(0.0, float(tolerance_sec))
+    ps = max(0.0, float(p_start) - tol)
+    pe = max(ps, float(p_end) + tol)
     gs = float(g_start)
     ge = max(gs, float(g_end))
 
@@ -37,32 +47,66 @@ def _temporal_iou_with_tolerance(
     return inter / union
 
 
+def _match_score_pair(
+    pred: Dict[str, Any],
+    gt: Dict[str, Any],
+    iou_threshold: float,
+    tolerance_sec: float,
+    rule_id_hint: Optional[str] = None,
+) -> Optional[Tuple[float, float, str]]:
+    """Return (rank_score, display_tiou, method) if pred matches gt under strict criteria, else None."""
+    p_start = float(pred.get("start_sec", 0.0))
+    p_end = max(p_start, float(pred.get("end_sec", p_start)))
+    g_start = float(gt.get("start_sec", 0.0))
+    g_end = max(g_start, float(gt.get("end_sec", g_start)))
+
+    if _is_point_event(pred, rule_id_hint=rule_id_hint):
+        # Academic Action Spotting: instant event timestamp must fall within [g_start - tol, g_end + tol]
+        t_cross = 0.5 * (p_start + p_end)
+        tol = max(0.0, float(tolerance_sec))
+        if t_cross < (g_start - tol) or t_cross > (g_end + tol):
+            return None
+        gt_center = 0.5 * (g_start + g_end)
+        half_span = max(0.25, 0.5 * (g_end - g_start) + tol)
+        rank_score = max(0.05, 1.0 - abs(t_cross - gt_center) / (half_span + 1e-6))
+        return rank_score, rank_score, "spotting"
+
+    tiou = _temporal_iou_with_tolerance(
+        p_start, p_end, g_start, g_end, tolerance_sec=tolerance_sec
+    )
+    if tiou >= iou_threshold and tiou > 0.0:
+        return tiou, tiou, "tiou"
+    return None
+
+
 def match_intervals(
     preds: List[Dict[str, Any]],
     gts: List[Dict[str, Any]],
-    iou_threshold: float = 0.05,
-    tolerance_sec: float = 1.0,
+    iou_threshold: float = 0.5,
+    tolerance_sec: float = 0.0,
+    rule_id_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Greedy 1-to-1 matching between predicted event intervals and ground-truth intervals."""
-    candidates: List[Tuple[float, int, int]] = []
+    candidates: List[Tuple[float, float, str, int, int]] = []
     for pi, p in enumerate(preds):
         for gi, g in enumerate(gts):
-            score = _temporal_iou_with_tolerance(
-                p.get("start_sec", 0.0),
-                p.get("end_sec", 0.0),
-                g.get("start_sec", 0.0),
-                g.get("end_sec", 0.0),
+            pair = _match_score_pair(
+                p,
+                g,
+                iou_threshold=iou_threshold,
                 tolerance_sec=tolerance_sec,
+                rule_id_hint=rule_id_hint,
             )
-            if score >= iou_threshold:
-                candidates.append((score, pi, gi))
+            if pair is not None:
+                rank_score, display_tiou, method = pair
+                candidates.append((rank_score, display_tiou, method, pi, gi))
 
     candidates.sort(key=lambda x: x[0], reverse=True)
     matched_p = set()
     matched_g = set()
     matches: List[Dict[str, Any]] = []
 
-    for score, pi, gi in candidates:
+    for _, display_tiou, method, pi, gi in candidates:
         if pi in matched_p or gi in matched_g:
             continue
         matched_p.add(pi)
@@ -73,7 +117,8 @@ def match_intervals(
                 "gt_idx": gi,
                 "pred_id": preds[pi].get("id"),
                 "gt_id": gts[gi].get("id"),
-                "tiou": round(score, 3),
+                "tiou": round(display_tiou, 3),
+                "method": method,
             }
         )
 
@@ -81,7 +126,7 @@ def match_intervals(
     fp = len(preds) - tp
     fn = len(gts) - tp
     precision = tp / (tp + fp) if (tp + fp) > 0 else (1.0 if len(gts) == 0 else 0.0)
-    recall = tp / (tp + fn) if (tp + fn) > 0 else (1.0 if len(preds) == 0 else 0.0)
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
 
     tp_pred_ids = [preds[i].get("id") for i in matched_p if preds[i].get("id")]
@@ -132,7 +177,13 @@ def _match_video_events(
     if rule_id:
         f_preds = [p for p in preds if _event_rule_key(p) == rule_id]
         f_gts = _select_gts_for_rule(gts, rule_id)
-        m = match_intervals(f_preds, f_gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        m = match_intervals(
+            f_preds,
+            f_gts,
+            iou_threshold=iou_threshold,
+            tolerance_sec=tolerance_sec,
+            rule_id_hint=rule_id,
+        )
         return {
             **m,
             "pred_count": len(f_preds),
@@ -165,19 +216,28 @@ def _match_video_events(
     tp_pred_ids: List[str] = []
     fp_pred_ids: List[str] = []
     fn_gt_ids: List[str] = []
+    all_matches: List[Dict[str, Any]] = []
     tp = fp = fn = 0
     per_rule: Dict[str, Dict[str, int]] = {}
 
     for rid in typed_rules:
         r_preds = preds_by_rule.get(rid, [])
         r_gts = [g for g in gts if g.get("label") == rid]
-        m = match_intervals(r_preds, r_gts, iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+        m = match_intervals(
+            r_preds,
+            r_gts,
+            iou_threshold=iou_threshold,
+            tolerance_sec=tolerance_sec,
+            rule_id_hint=rid,
+        )
         tp += m["tp"]
         fp += m["fp"]
         fn += m["fn"]
         tp_pred_ids.extend(m["tp_pred_ids"])
         fp_pred_ids.extend(m["fp_pred_ids"])
         fn_gt_ids.extend(m["fn_gt_ids"])
+        for md in m["matches"]:
+            all_matches.append({**md, "rule_id": rid})
         per_rule[rid] = {
             "pred_count": len(r_preds),
             "gt_count": len(r_gts),
@@ -196,6 +256,7 @@ def _match_video_events(
         tp_pred_ids.extend(m["tp_pred_ids"])
         fp_pred_ids.extend(m["fp_pred_ids"])
         fn_gt_ids.extend(m["fn_gt_ids"])
+        all_matches.extend(m["matches"])
     elif other_preds:
         for rid, plist in preds_by_rule.items():
             if rid not in typed_rules:
@@ -219,6 +280,7 @@ def _match_video_events(
         "f1": f1,
         "pred_count": len(preds),
         "gt_count": len(gts),
+        "matches": all_matches,
         "tp_pred_ids": tp_pred_ids,
         "fp_pred_ids": fp_pred_ids,
         "fn_gt_ids": fn_gt_ids,
@@ -229,8 +291,8 @@ def _match_video_events(
 def evaluate_run(
     run_id: str,
     rule_id: Optional[str] = None,
-    iou_threshold: float = 0.05,
-    tolerance_sec: float = 1.0,
+    iou_threshold: float = 0.5,
+    tolerance_sec: float = 0.0,
 ) -> Dict[str, Any]:
     """Evaluate all videos in a run against stored Ground Truth annotations (optionally scoped by rule_id)."""
     run_rec = get_run(run_id)
@@ -248,6 +310,7 @@ def evaluate_run(
     tp_pred_ids: List[str] = []
     fp_pred_ids: List[str] = []
     fn_gt_ids: List[str] = []
+    match_details: List[Dict[str, Any]] = []
     per_video: List[Dict[str, Any]] = []
     per_rule_acc: Dict[str, Dict[str, int]] = {}
 
@@ -272,6 +335,7 @@ def evaluate_run(
         tp_pred_ids.extend(res["tp_pred_ids"])
         fp_pred_ids.extend(res["fp_pred_ids"])
         fn_gt_ids.extend(res["fn_gt_ids"])
+        match_details.extend(res.get("matches", []))
 
         for rid, stats in res["per_rule"].items():
             cur = per_rule_acc.setdefault(rid, {"pred_count": 0, "gt_count": 0, "tp": 0, "fp": 0, "fn": 0})
@@ -299,6 +363,9 @@ def evaluate_run(
         rp, rr, rf1 = _compute_prf(s["tp"], s["fp"], s["fn"], s["gt_count"])
         per_rule_summary[rid] = {**s, "precision": rp, "recall": rr, "f1": rf1}
 
+    tiou_vals = [float(md["tiou"]) for md in match_details if isinstance(md.get("tiou"), (int, float))]
+    mean_tiou = round(sum(tiou_vals) / len(tiou_vals), 4) if tiou_vals else 0.0
+
     return {
         "run_id": run_id,
         "rule_id": rule_id,
@@ -312,11 +379,13 @@ def evaluate_run(
         "precision": precision,
         "recall": recall,
         "f1": f1,
+        "mean_tiou": mean_tiou,
         "iou_threshold": iou_threshold,
         "tolerance_sec": tolerance_sec,
         "tp_pred_ids": tp_pred_ids,
         "fp_pred_ids": fp_pred_ids,
         "fn_gt_ids": fn_gt_ids,
+        "match_details": match_details,
         "per_video": per_video,
         "per_rule": per_rule_summary,
     }
@@ -411,37 +480,48 @@ def _estimate_run_yolo_ms(run_rec: Dict[str, Any], total_frames: int) -> float:
     return round(max(1.0, total_frames) * 80.0, 1)
 
 
-def sweep_run_parameters(
-    run_id: str,
+def _compute_average_precision(results: List[Dict[str, Any]]) -> float:
+    """Compute all-point interpolated Average Precision (PR-envelope area) across sweep points."""
+    if not results:
+        return 0.0
+    max_p_by_r: Dict[float, float] = {}
+    for pt in results:
+        r = float(pt.get("recall", 0.0))
+        p = float(pt.get("precision", 0.0))
+        if r not in max_p_by_r or p > max_p_by_r[r]:
+            max_p_by_r[r] = p
+    sorted_pts = sorted(max_p_by_r.items(), key=lambda x: x[0])
+    if not sorted_pts:
+        return 0.0
+    recalls = [pt[0] for pt in sorted_pts]
+    precisions = [pt[1] for pt in sorted_pts]
+    # Monotonic decreasing precision envelope from right to left (VOC/COCO standard)
+    for i in range(len(precisions) - 2, -1, -1):
+        if precisions[i + 1] > precisions[i]:
+            precisions[i] = precisions[i + 1]
+    ap = 0.0
+    prev_r = 0.0
+    for r, p in zip(recalls, precisions):
+        ap += max(0.0, r - prev_r) * p
+        prev_r = r
+    return round(ap, 4)
+
+
+def _sweep_single_rule_on_preloaded(
+    target_rule_cfg: Dict[str, Any],
+    base_conf_threshold: float,
+    preloaded_raw: List[Dict[str, Any]],
+    rois: List[Dict[str, Any]],
     registry: RuleRegistry,
-    rule_id: Optional[str] = None,
-    param_grid: Optional[Dict[str, List[Any]]] = None,
-    iou_threshold: float = 0.05,
-    tolerance_sec: float = 1.0,
+    run_id: str,
+    run_rec: Dict[str, Any],
+    enabled_rules: List[Dict[str, Any]],
+    total_frames: int,
+    param_grid: Optional[Dict[str, List[Any]]],
+    iou_threshold: float,
+    tolerance_sec: float,
 ) -> Dict[str, Any]:
-    """Sweep multiple parameter combinations over cached detections without re-running YOLO."""
-    run_rec = get_run(run_id)
-    if not run_rec:
-        raise KeyError(f"Run not found: {run_id}")
-    project = get_project(run_rec["project_id"])
-    if not project:
-        raise KeyError(f"Project not found: {run_rec['project_id']}")
-
-    base_project = {**project, **(run_rec.get("config_snapshot") or {})}
-    enabled_rules = [r for r in base_project.get("rules", []) if r.get("enabled")]
-    if not enabled_rules:
-        raise ValueError("此執行批次沒有啟用任何規則，無法進行參數掃描。")
-
-    target_rule_cfg = (
-        next((r for r in enabled_rules if r.get("rule_id") == rule_id), None)
-        if rule_id
-        else enabled_rules[0]
-    )
-    if not target_rule_cfg:
-        raise ValueError(f"找不到啟用的規則: {rule_id}")
     target_rule_id = target_rule_cfg["rule_id"]
-    base_conf_threshold = float(base_project.get("conf_threshold", 0.25))
-
     effective_grid = (
         param_grid
         if param_grid
@@ -452,7 +532,7 @@ def sweep_run_parameters(
         )
     )
     if not effective_grid:
-        raise ValueError("此規則沒有可掃描的數值參數。")
+        raise ValueError(f"此規則沒有可掃描的數值參數: {target_rule_id}")
 
     keys = list(effective_grid.keys())
     value_lists = [effective_grid[k] for k in keys]
@@ -460,28 +540,13 @@ def sweep_run_parameters(
     if not combos:
         raise ValueError("參數組合為空。")
 
-    videos = list_videos(run_id)
-    # Preload cached frames + ground truths once into memory
-    preloaded: List[Dict[str, Any]] = []
-    total_frames = 0
     total_gts = 0
-    for v in videos:
-        raw_frames = read_cache_frames(v["cache_path"]) if v.get("cache_path") else []
-        parsed_frames = [
-            (
-                int(item["frame_idx"]),
-                float(item["t"]),
-                [Detection.from_dict(d) for d in item.get("detections", [])],
-            )
-            for item in raw_frames
-        ]
-        raw_gts = list_ground_truth(v["id"])
-        gts = _select_gts_for_rule(raw_gts, target_rule_id)
-        total_frames += len(parsed_frames)
+    per_video_items: List[Dict[str, Any]] = []
+    for item in preloaded_raw:
+        gts = _select_gts_for_rule(item["raw_gts"], target_rule_id)
         total_gts += len(gts)
-        preloaded.append({"video": v, "frames": parsed_frames, "gts": gts})
+        per_video_items.append({"video": item["video"], "frames": item["frames"], "gts": gts})
 
-    rois = base_project.get("rois", [])
     results: List[Dict[str, Any]] = []
     sweep_t0 = time.perf_counter()
 
@@ -494,7 +559,7 @@ def sweep_run_parameters(
         combo_t0 = time.perf_counter()
         tp = fp = fn = total_alerts = 0
 
-        for item in preloaded:
+        for item in per_video_items:
             v = item["video"]
             rule_instances = registry.build_rule_instances(rules_cfg)
             for _, r in rule_instances:
@@ -520,7 +585,13 @@ def sweep_run_parameters(
                 acc.update(f_idx, t_sec, rr_list)
             preds = acc.flush()
             total_alerts += len(preds)
-            m = match_intervals(preds, item["gts"], iou_threshold=iou_threshold, tolerance_sec=tolerance_sec)
+            m = match_intervals(
+                preds,
+                item["gts"],
+                iou_threshold=iou_threshold,
+                tolerance_sec=tolerance_sec,
+                rule_id_hint=target_rule_id,
+            )
             tp += m["tp"]
             fp += m["fp"]
             fn += m["fn"]
@@ -546,14 +617,18 @@ def sweep_run_parameters(
     est_yolo_single_ms = _estimate_run_yolo_ms(run_rec, total_frames)
     est_yolo_sweep_ms = round(est_yolo_single_ms * len(results), 1)
     speedup_vs_yolo = round(est_yolo_sweep_ms / max(0.5, total_sweep_ms), 1)
-
     best = max(results, key=lambda x: (x["f1"], x["precision"], -x["fp"]))
+    ap = _compute_average_precision(results)
+
     return {
         "run_id": run_id,
         "rule_id": target_rule_id,
         "param_keys": keys,
         "default_grid": effective_grid,
         "conf_threshold": round(base_conf_threshold, 2),
+        "iou_threshold": iou_threshold,
+        "tolerance_sec": tolerance_sec,
+        "ap": ap,
         "available_rules": [
             {"rule_id": r["rule_id"], "params": r.get("params", {})} for r in enabled_rules
         ],
@@ -567,6 +642,146 @@ def sweep_run_parameters(
         "speedup_vs_yolo": speedup_vs_yolo,
         "best": best,
         "results": results,
+    }
+
+
+def _preload_run_cache_and_gts(run_id: str) -> Tuple[List[Dict[str, Any]], int]:
+    videos = list_videos(run_id)
+    preloaded_raw: List[Dict[str, Any]] = []
+    total_frames = 0
+    for v in videos:
+        raw_frames = read_cache_frames(v["cache_path"]) if v.get("cache_path") else []
+        parsed_frames = [
+            (
+                int(item["frame_idx"]),
+                float(item["t"]),
+                [Detection.from_dict(d) for d in item.get("detections", [])],
+            )
+            for item in raw_frames
+        ]
+        total_frames += len(parsed_frames)
+        preloaded_raw.append(
+            {
+                "video": v,
+                "frames": parsed_frames,
+                "raw_gts": list_ground_truth(v["id"]),
+            }
+        )
+    return preloaded_raw, total_frames
+
+
+def sweep_run_parameters(
+    run_id: str,
+    registry: RuleRegistry,
+    rule_id: Optional[str] = None,
+    param_grid: Optional[Dict[str, List[Any]]] = None,
+    iou_threshold: float = 0.5,
+    tolerance_sec: float = 0.0,
+) -> Dict[str, Any]:
+    """Sweep multiple parameter combinations for one rule over cached detections without re-running YOLO."""
+    run_rec = get_run(run_id)
+    if not run_rec:
+        raise KeyError(f"Run not found: {run_id}")
+    project = get_project(run_rec["project_id"])
+    if not project:
+        raise KeyError(f"Project not found: {run_rec['project_id']}")
+
+    base_project = {**project, **(run_rec.get("config_snapshot") or {})}
+    enabled_rules = [r for r in base_project.get("rules", []) if r.get("enabled")]
+    if not enabled_rules:
+        raise ValueError("此執行批次沒有啟用任何規則，無法進行參數掃描。")
+
+    target_rule_cfg = (
+        next((r for r in enabled_rules if r.get("rule_id") == rule_id), None)
+        if rule_id
+        else enabled_rules[0]
+    )
+    if not target_rule_cfg:
+        raise ValueError(f"找不到啟用的規則: {rule_id}")
+
+    preloaded_raw, total_frames = _preload_run_cache_and_gts(run_id)
+    return _sweep_single_rule_on_preloaded(
+        target_rule_cfg=target_rule_cfg,
+        base_conf_threshold=float(base_project.get("conf_threshold", 0.25)),
+        preloaded_raw=preloaded_raw,
+        rois=base_project.get("rois", []),
+        registry=registry,
+        run_id=run_id,
+        run_rec=run_rec,
+        enabled_rules=enabled_rules,
+        total_frames=total_frames,
+        param_grid=param_grid,
+        iou_threshold=iou_threshold,
+        tolerance_sec=tolerance_sec,
+    )
+
+
+def sweep_all_rules(
+    run_id: str,
+    registry: RuleRegistry,
+    iou_threshold: float = 0.5,
+    tolerance_sec: float = 0.0,
+) -> Dict[str, Any]:
+    """Sweep EVERY enabled rule independently against its own GTs so multi-rule PR curves run together."""
+    run_rec = get_run(run_id)
+    if not run_rec:
+        raise KeyError(f"Run not found: {run_id}")
+    project = get_project(run_rec["project_id"])
+    if not project:
+        raise KeyError(f"Project not found: {run_rec['project_id']}")
+
+    base_project = {**project, **(run_rec.get("config_snapshot") or {})}
+    enabled_rules = [r for r in base_project.get("rules", []) if r.get("enabled")]
+    if not enabled_rules:
+        raise ValueError("此執行批次沒有啟用任何規則，無法進行參數掃描。")
+
+    preloaded_raw, total_frames = _preload_run_cache_and_gts(run_id)
+    rois = base_project.get("rois", [])
+    base_conf = float(base_project.get("conf_threshold", 0.25))
+
+    sweeps: List[Dict[str, Any]] = []
+    for rcfg in enabled_rules:
+        try:
+            sw = _sweep_single_rule_on_preloaded(
+                target_rule_cfg=rcfg,
+                base_conf_threshold=base_conf,
+                preloaded_raw=preloaded_raw,
+                rois=rois,
+                registry=registry,
+                run_id=run_id,
+                run_rec=run_rec,
+                enabled_rules=enabled_rules,
+                total_frames=total_frames,
+                param_grid=None,
+                iou_threshold=iou_threshold,
+                tolerance_sec=tolerance_sec,
+            )
+            sweeps.append(sw)
+        except ValueError:
+            continue
+
+    annotated_sweeps = [s for s in sweeps if s.get("gt_count", 0) > 0]
+    macro_ap = (
+        round(sum(s["ap"] for s in annotated_sweeps) / len(annotated_sweeps), 4)
+        if annotated_sweeps
+        else 0.0
+    )
+    macro_f1 = (
+        round(sum(s["best"]["f1"] for s in annotated_sweeps) / len(annotated_sweeps), 4)
+        if annotated_sweeps
+        else 0.0
+    )
+    total_ms = round(sum(s["total_sweep_ms"] for s in sweeps), 2)
+    return {
+        "run_id": run_id,
+        "conf_threshold": round(base_conf, 2),
+        "iou_threshold": iou_threshold,
+        "tolerance_sec": tolerance_sec,
+        "total_frames": total_frames,
+        "total_sweep_ms": total_ms,
+        "macro_ap": macro_ap,
+        "macro_f1": macro_f1,
+        "sweeps": sweeps,
     }
 
 

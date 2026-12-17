@@ -42,6 +42,71 @@ interface BatchReviewCenterProps {
 
 const PRE_ROLL_SEC = 0.5;
 
+function resolveEventRuleId(ev: VideoEvent): string {
+  if (ev.rule_id) return ev.rule_id;
+  if (ev.rule_name.includes("ROI")) return "builtin.roi_zone";
+  if (ev.rule_name.includes("越線")) return "builtin.line_crossing";
+  if (ev.rule_name.includes("防抖")) return "builtin.threshold_filter";
+  if (ev.rule_name.includes("亂丟")) return "custom.littering";
+  return ev.rule_name;
+}
+
+function getRuleAppearance(ruleKey: string) {
+  if (ruleKey === "builtin.roi_zone" || ruleKey.includes("ROI")) {
+    return {
+      shortLabel: "ROI 停留",
+      dotClass: "bg-violet-600",
+      barClass: "bg-violet-500",
+      pillClass: "border-violet-200 bg-violet-50 text-violet-800",
+      cardClass: "border-violet-200/90 bg-violet-50/35 hover:border-violet-300",
+      activeCardClass: "border-violet-400 bg-violet-50/80 ring-1 ring-violet-300",
+      textClass: "text-violet-700",
+    };
+  }
+  if (ruleKey === "builtin.line_crossing" || ruleKey.includes("越線")) {
+    return {
+      shortLabel: "人流越線",
+      dotClass: "bg-amber-500",
+      barClass: "bg-amber-500",
+      pillClass: "border-amber-200 bg-amber-50 text-amber-800",
+      cardClass: "border-amber-200/90 bg-amber-50/35 hover:border-amber-300",
+      activeCardClass: "border-amber-400 bg-amber-50/80 ring-1 ring-amber-300",
+      textClass: "text-amber-700",
+    };
+  }
+  if (ruleKey === "builtin.threshold_filter") {
+    return {
+      shortLabel: "目標防抖",
+      dotClass: "bg-sky-600",
+      barClass: "bg-sky-500",
+      pillClass: "border-sky-200 bg-sky-50 text-sky-800",
+      cardClass: "border-sky-200/90 bg-sky-50/35 hover:border-sky-300",
+      activeCardClass: "border-sky-400 bg-sky-50/80 ring-1 ring-sky-300",
+      textClass: "text-sky-700",
+    };
+  }
+  if (ruleKey === "alert") {
+    return {
+      shortLabel: "通用 (全規則)",
+      dotClass: "bg-emerald-600",
+      barClass: "bg-emerald-600",
+      pillClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+      cardClass: "border-emerald-200 bg-emerald-50/40",
+      activeCardClass: "border-emerald-400 bg-emerald-50/80",
+      textClass: "text-emerald-700",
+    };
+  }
+  return {
+    shortLabel: ruleKey.replace("builtin.", ""),
+    dotClass: "bg-rose-500",
+    barClass: "bg-rose-500",
+    pillClass: "border-rose-200 bg-rose-50 text-rose-800",
+    cardClass: "border-zinc-200/80 bg-zinc-50/60 hover:border-rose-200",
+    activeCardClass: "border-rose-300 bg-rose-50/70",
+    textClass: "text-rose-700",
+  };
+}
+
 export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   selectedRunId,
   onSelectRunId,
@@ -64,6 +129,9 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
   const [annotateMode, setAnnotateMode] = useState(false);
   const [gtEvents, setGtEvents] = useState<GroundTruthEvent[]>([]);
   const [gtRuleLabel, setGtRuleLabel] = useState<string>("builtin.roi_zone");
+  const [ruleFilter, setRuleFilter] = useState<string>("all");
+  const [evalIou, setEvalIou] = useState<number>(0.5);
+  const [evalTol, setEvalTol] = useState<number>(0.0);
   const [gtMarkStart, setGtMarkStart] = useState<number | null>(null);
   const [evaluation, setEvaluation] = useState<RunEvaluationResult | null>(null);
   const [sweepModalOpen, setSweepModalOpen] = useState(false);
@@ -190,13 +258,22 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     };
   }, [currentVideoId, initialTimeSec, initialVideoId]);
 
+  const refreshEvaluation = useCallback(
+    async (rid: string, iou = evalIou, tol = evalTol) => {
+      const ev = await api.evaluateRun(rid, {
+        iouThreshold: iou,
+        toleranceSec: tol,
+      });
+      setEvaluation(ev);
+      return ev;
+    },
+    [evalIou, evalTol]
+  );
+
   useEffect(() => {
     if (!selectedRunId) return;
-    api
-      .evaluateRun(selectedRunId)
-      .then((ev) => setEvaluation(ev))
-      .catch(() => setEvaluation(null));
-  }, [selectedRunId]);
+    refreshEvaluation(selectedRunId).catch(() => setEvaluation(null));
+  }, [selectedRunId, refreshEvaluation]);
 
   // WBS-B5: Keep browser URL synced cleanly for deep-linking to run/video/time
   useEffect(() => {
@@ -214,6 +291,32 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     const raw = playback?.events || [];
     return [...raw].sort((a, b) => a.start_sec - b.start_sec || a.start_frame - b.start_frame);
   }, [playback]);
+
+  const visibleEvents = useMemo(() => {
+    if (ruleFilter === "all") return sortedEvents;
+    return sortedEvents.filter((ev) => resolveEventRuleId(ev) === ruleFilter);
+  }, [sortedEvents, ruleFilter]);
+
+  const visibleGtEvents = useMemo(() => {
+    if (ruleFilter === "all") return gtEvents;
+    return gtEvents.filter((g) => (g.label || "alert") === ruleFilter);
+  }, [gtEvents, ruleFilter]);
+
+  const matchByPredId = useMemo(() => {
+    const m: Record<string, { tiou: number; method?: string }> = {};
+    for (const item of evaluation?.match_details || []) {
+      if (item.pred_id) m[item.pred_id] = { tiou: item.tiou, method: item.method };
+    }
+    return m;
+  }, [evaluation]);
+
+  const matchByGtId = useMemo(() => {
+    const m: Record<string, { tiou: number; method?: string }> = {};
+    for (const item of evaluation?.match_details || []) {
+      if (item.gt_id) m[item.gt_id] = { tiou: item.tiou, method: item.method };
+    }
+    return m;
+  }, [evaluation]);
 
   const currentIdx = videos.findIndex((v) => v.id === currentVideoId);
 
@@ -558,7 +661,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               setGtEvents(r.ground_truth);
               setGtMarkStart(null);
               setEventJumpTip("已儲存真實事件區間 (GT)");
-              if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+              if (selectedRunId) await refreshEvaluation(selectedRunId);
             })
             .catch(() => {});
         }
@@ -582,6 +685,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     gtRuleLabel,
     currentVideoId,
     selectedRunId,
+    refreshEvaluation,
   ]);
 
   const gtRuleOptions = useMemo(() => {
@@ -636,50 +740,67 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
     setGtMarkStart(null);
     setEventJumpTip(kind === "instant" ? "已標記此刻瞬間事件 (GT)" : "已新增真實標註 (GT)");
     if (selectedRunId) {
-      setEvaluation(await api.evaluateRun(selectedRunId));
+      await refreshEvaluation(selectedRunId);
     }
   };
 
-  const handleEvaluate = async () => {
+  const handleEvaluate = async (iouOverride?: number, tolOverride?: number) => {
     if (!selectedRunId) return;
-    const ev = await api.evaluateRun(selectedRunId);
-    setEvaluation(ev);
+    const ev = await refreshEvaluation(selectedRunId, iouOverride, tolOverride);
     const ruleSummary = ev.per_rule
       ? Object.entries(ev.per_rule)
           .map(
             ([rid, rs]) =>
-              `${rid.replace("builtin.", "")}: P ${(rs.precision * 100).toFixed(0)}%/R ${(
+              `${getRuleAppearance(rid).shortLabel}: P ${(rs.precision * 100).toFixed(0)}%/R ${(
                 rs.recall * 100
-              ).toFixed(0)}% (GT=${rs.gt_count})`
+              ).toFixed(0)}% (TP=${rs.tp},FP=${rs.fp},FN=${rs.fn})`
           )
           .join(" | ")
       : "";
     setBannerMsg(
-      `評估完成：Precision ${(ev.precision * 100).toFixed(1)}% · Recall ${(ev.recall * 100).toFixed(
+      `嚴謹評估 (tIoU≥${ev.iou_threshold}, ±${ev.tolerance_sec}s)：Precision ${(ev.precision * 100).toFixed(
         1
-      )}% · F1 ${(ev.f1 * 100).toFixed(1)}%（TP=${ev.tp}, FP=${ev.fp}, FN=${ev.fn}）` +
+      )}% · Recall ${(ev.recall * 100).toFixed(1)}% · F1 ${(ev.f1 * 100).toFixed(1)}%` +
+        (ev.mean_tiou ? ` · 平均重疊 ${ev.mean_tiou.toFixed(2)}` : "") +
         (ruleSummary ? ` · ${ruleSummary}` : "")
     );
   };
 
-  const handleRecompute = async (override?: { ruleId: string; params: Record<string, unknown> }) => {
+  const handleRecompute = async (
+    override?:
+      | { ruleId: string; params: Record<string, unknown> }
+      | { ruleId: string; params: Record<string, unknown> }[]
+  ) => {
     if (!selectedRunId) return;
     setRecomputing(true);
     setBannerMsg("");
     try {
-      const res = await api.recomputeRun(
-        selectedRunId,
-        override
-          ? { rule_id: override.ruleId, params: override.params, sync_project: true }
-          : undefined
-      );
-      setBannerMsg(`已免重跑 YOLO 完成邏輯重算！最新異常事件總數：${res.total_alerts}`);
+      let lastAlerts = 0;
+      if (Array.isArray(override)) {
+        for (const item of override) {
+          const r = await api.recomputeRun(selectedRunId, {
+            rule_id: item.ruleId,
+            params: item.params,
+            sync_project: true,
+          });
+          lastAlerts = r.total_alerts;
+        }
+      } else {
+        const res = await api.recomputeRun(
+          selectedRunId,
+          override
+            ? { rule_id: override.ruleId, params: override.params, sync_project: true }
+            : undefined
+        );
+        lastAlerts = res.total_alerts;
+      }
+      setBannerMsg(`已免重跑 YOLO 完成邏輯重算！最新異常事件總數：${lastAlerts}`);
       await loadVideos(selectedRunId, onlyAlerts);
       if (currentVideoId) {
         const pb = await api.getVideoPlayback(currentVideoId);
         setPlayback(pb);
       }
-      setEvaluation(await api.evaluateRun(selectedRunId));
+      await refreshEvaluation(selectedRunId);
     } catch (e) {
       setBannerMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -726,10 +847,28 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
           </span>
 
           {evaluation && evaluation.gt_count > 0 && (
-            <span className="rounded-full border border-emerald-200 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-semibold tabular-nums text-emerald-800">
-              P {(evaluation.precision * 100).toFixed(0)}% · R {(evaluation.recall * 100).toFixed(0)}% · F1{" "}
-              {(evaluation.f1 * 100).toFixed(0)}%
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full border border-emerald-200 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums text-emerald-800">
+                總計 P {(evaluation.precision * 100).toFixed(0)}% · R {(evaluation.recall * 100).toFixed(0)}% · F1{" "}
+                {(evaluation.f1 * 100).toFixed(0)}%
+              </span>
+              {evaluation.per_rule &&
+                Object.entries(evaluation.per_rule).map(([rid, rs]) => {
+                  const app = getRuleAppearance(rid);
+                  return (
+                    <span
+                      key={rid}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${app.pillClass}`}
+                      title={`TP=${rs.tp}, FP=${rs.fp}, FN=${rs.fn}`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${app.dotClass}`} />
+                      <span>
+                        {app.shortLabel}: P {(rs.precision * 100).toFixed(0)}%/R {(rs.recall * 100).toFixed(0)}%
+                      </span>
+                    </span>
+                  );
+                })}
+            </div>
           )}
         </div>
 
@@ -893,21 +1032,79 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
             </div>
 
             {/* Event & Ground Truth Annotation Panel */}
-            <div className="studio-panel flex h-64 flex-col overflow-hidden p-3.5">
-              <div className="mb-2 flex items-center justify-between border-b border-zinc-100 pb-2">
+            <div className="studio-panel flex h-80 flex-col overflow-hidden p-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-zinc-100 pb-2">
                 <h3 className="text-xs font-bold tracking-tight text-zinc-900">
-                  {annotateMode ? `真實標註 (${gtEvents.length})` : `觸發區間 (${sortedEvents.length})`}
+                  {annotateMode ? `真實標註 (${visibleGtEvents.length})` : `觸發區間 (${visibleEvents.length})`}
                 </h3>
                 {annotateMode ? (
-                  <button
-                    onClick={handleEvaluate}
-                    className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
-                  >
-                    計算 P/R/F1
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={`${evalIou}:${evalTol}`}
+                      onChange={async (e) => {
+                        const [iouStr, tolStr] = e.target.value.split(":");
+                        const nextIou = Number(iouStr);
+                        const nextTol = Number(tolStr);
+                        setEvalIou(nextIou);
+                        setEvalTol(nextTol);
+                        await handleEvaluate(nextIou, nextTol);
+                      }}
+                      title="選擇學術 tIoU 重疊與容許誤差門檻"
+                      className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] text-zinc-700"
+                    >
+                      <option value="0.5:0">嚴謹 0.5/0s</option>
+                      <option value="0.3:0">標準 0.3/0s</option>
+                      <option value="0.1:0.5">寬容 0.1/0.5s</option>
+                    </select>
+                    <button
+                      onClick={() => handleEvaluate()}
+                      className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                    >
+                      計算 P/R/F1
+                    </button>
+                  </div>
                 ) : (
-                  <span className="text-[11px] text-zinc-400">點擊跳轉</span>
+                  <span className="text-[11px] text-zinc-400">分色顯示 · 點擊跳轉</span>
                 )}
+              </div>
+
+              {/* Quick Rule Filter Strip (isolate ROI vs Line Crossing visually) */}
+              <div className="mb-2 flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRuleFilter("all")}
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                    ruleFilter === "all"
+                      ? "bg-zinc-900 text-white"
+                      : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                  }`}
+                >
+                  全部
+                </button>
+                {gtRuleOptions
+                  .filter((o) => o.value !== "alert")
+                  .map((opt) => {
+                    const app = getRuleAppearance(opt.value);
+                    const active = ruleFilter === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          setRuleFilter(opt.value);
+                          if (annotateMode) setGtRuleLabel(opt.value);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                          active
+                            ? "bg-zinc-900 text-white"
+                            : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${app.dotClass}`} />
+                        <span>{opt.title}</span>
+                      </button>
+                    );
+                  })}
               </div>
 
               {annotateMode ? (
@@ -922,14 +1119,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                         className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
                           gtRuleLabel === opt.value
                             ? opt.value === "builtin.line_crossing"
-                              ? "bg-amber-600 text-white"
+                              ? "bg-amber-500 text-white"
                               : opt.value === "builtin.roi_zone"
                               ? "bg-violet-600 text-white"
                               : "bg-zinc-900 text-white"
                             : "border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
                         }`}
                       >
-                        {opt.title}
+                        標記：{opt.title}
                       </button>
                     ))}
                   </div>
@@ -955,28 +1152,23 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                     </button>
                   </div>
                   <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
-                    {gtEvents.map((g, gi) => {
+                    {visibleGtEvents.map((g, gi) => {
                       const isFn = evaluation?.fn_gt_ids?.includes(g.id);
-                      const isLine = g.label === "builtin.line_crossing";
-                      const isRoi = g.label === "builtin.roi_zone";
+                      const md = matchByGtId[g.id];
+                      const app = getRuleAppearance(g.label || "alert");
                       return (
                         <div
                           key={g.id}
                           onClick={() => seekTo(Math.max(0, g.start_sec - 0.3))}
                           className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
-                            isFn
-                              ? "border-amber-300 bg-amber-50/70"
-                              : isLine
-                              ? "border-amber-200 bg-amber-50/35"
-                              : isRoi
-                              ? "border-violet-200 bg-violet-50/35"
-                              : "border-emerald-200 bg-emerald-50/50"
+                            isFn ? "border-rose-300 bg-rose-50/60" : app.cardClass
                           }`}
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 font-mono font-semibold text-zinc-800">
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${app.dotClass}`} />
                               <span>
-                                #{gi + 1} · {g.start_sec.toFixed(1)}s ~ {g.end_sec.toFixed(1)}s
+                                #{gi + 1} · {g.start_sec.toFixed(1)}s~{g.end_sec.toFixed(1)}s
                               </span>
                               <select
                                 value={g.label || "alert"}
@@ -987,7 +1179,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                                   if (currentVideoId) {
                                     setGtEvents((await api.listGroundTruth(currentVideoId)).ground_truth);
                                   }
-                                  if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+                                  if (selectedRunId) await refreshEvaluation(selectedRunId);
                                 }}
                                 className="rounded border border-zinc-200 bg-white px-1 py-0.5 font-sans text-[10px] font-medium text-zinc-700"
                               >
@@ -998,8 +1190,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                                 ))}
                               </select>
                             </div>
-                            <div className="text-[10px] text-zinc-500">
-                              {isFn ? "FN 漏報（對應規則未抓到）" : "已命中 / 標註"}
+                            <div className="mt-0.5 pl-3.5 text-[10px] text-zinc-500">
+                              {isFn
+                                ? `FN 漏報（未達 tIoU≥${evaluation?.iou_threshold} 或未觸發）`
+                                : md
+                                ? md.method === "spotting"
+                                  ? "✓ TP 越線命中"
+                                  : `✓ TP 重疊 tIoU=${md.tiou.toFixed(2)}`
+                                : "已標註"}
                             </div>
                           </div>
                           <button
@@ -1009,7 +1207,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                               if (currentVideoId) {
                                 setGtEvents((await api.listGroundTruth(currentVideoId)).ground_truth);
                               }
-                              if (selectedRunId) setEvaluation(await api.evaluateRun(selectedRunId));
+                              if (selectedRunId) await refreshEvaluation(selectedRunId);
                             }}
                             className="text-zinc-400 hover:text-rose-600"
                           >
@@ -1018,7 +1216,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                         </div>
                       );
                     })}
-                    {gtEvents.length === 0 && (
+                    {visibleGtEvents.length === 0 && (
                       <p className="py-3 text-center text-zinc-400">
                         播放到事件起終點按 [I] 與 [O] 標註真實事件。
                       </p>
@@ -1027,10 +1225,13 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                 </div>
               ) : (
                 <div className="flex-1 space-y-1.5 overflow-y-auto text-[11px]">
-                  {sortedEvents.map((ev, idx) => {
+                  {visibleEvents.map((ev, idx) => {
                     const selected = idx === activeEventIdx;
                     const isTp = evaluation?.tp_pred_ids?.includes(ev.id);
                     const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
+                    const md = matchByPredId[ev.id];
+                    const rid = resolveEventRuleId(ev);
+                    const app = getRuleAppearance(rid);
                     return (
                       <div
                         key={ev.id}
@@ -1039,26 +1240,46 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                           seekTo(Math.max(0, ev.start_sec - PRE_ROLL_SEC));
                         }}
                         className={`cursor-pointer rounded-xl border p-2.5 transition ${
-                          selected
-                            ? "border-rose-300 bg-rose-50/70"
-                            : "border-zinc-200/70 bg-zinc-50/50 hover:border-rose-200 hover:bg-rose-50/40"
+                          selected ? app.activeCardClass : app.cardClass
                         }`}
                       >
                         <div className="flex items-center justify-between font-mono font-semibold tabular-nums">
-                          <span className={isTp ? "text-emerald-700" : "text-rose-600"}>
-                            #{idx + 1} · {ev.start_sec.toFixed(1)}s ~ {ev.end_sec.toFixed(1)}s
+                          <span className={`inline-flex items-center gap-1.5 ${app.textClass}`}>
+                            <span className={`h-2 w-2 rounded-full ${app.dotClass}`} />
+                            <span>
+                              #{idx + 1} · {ev.start_sec.toFixed(1)}s ~ {ev.end_sec.toFixed(1)}s
+                            </span>
                           </span>
-                          <span className="text-[10px] text-zinc-400">
-                            {isTp ? "TP" : isFp ? "FP" : `#${ev.start_frame}-${ev.end_frame}`}
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isTp
+                                ? "bg-emerald-100 text-emerald-700"
+                                : isFp
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-zinc-100 text-zinc-500"
+                            }`}
+                          >
+                            {isTp
+                              ? md?.method === "spotting"
+                                ? "TP ✓"
+                                : `TP · ${md ? md.tiou.toFixed(2) : ""}`
+                              : isFp
+                              ? "FP ✗"
+                              : `#${ev.start_frame}-${ev.end_frame}`}
                           </span>
                         </div>
-                        <div className="mt-0.5 font-semibold text-zinc-900">{ev.rule_name}</div>
-                        <div className="text-zinc-600">{ev.message}</div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <span className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${app.pillClass}`}>
+                            {app.shortLabel}
+                          </span>
+                          <span className="truncate font-semibold text-zinc-900">{ev.rule_name}</span>
+                        </div>
+                        <div className="mt-0.5 truncate text-zinc-600">{ev.message}</div>
                       </div>
                     );
                   })}
-                  {sortedEvents.length === 0 && (
-                    <p className="py-4 text-center text-zinc-400">本片未觸發任何異常事件。</p>
+                  {visibleEvents.length === 0 && (
+                    <p className="py-4 text-center text-zinc-400">此分類下無觸發事件。</p>
                   )}
                 </div>
               )}
@@ -1240,8 +1461,26 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
               )}
             </div>
 
-            {/* Event Colored Timeline + Tactile Controls */}
+            {/* Multi-Rule Swimlane Timeline + Tactile Controls */}
             <div className="studio-panel p-3.5">
+              <div className="mb-1.5 flex items-center justify-between text-[10px] text-zinc-500">
+                <div className="flex items-center gap-3 font-medium">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-violet-600" />
+                    <span>軌道1：ROI 停留</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    <span>軌道2：人流越線</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-sm bg-emerald-600" />
+                    <span>軌道3：GT 真實標註（紅框＝FN/FP）</span>
+                  </span>
+                </div>
+                <span className="font-mono">點擊時間軌任一處可跳轉</span>
+              </div>
+
               <div
                 onClick={(e) => {
                   if (!duration) return;
@@ -1249,49 +1488,86 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                   seekTo(ratio * duration);
                 }}
-                className="relative mb-3 h-3 cursor-pointer overflow-hidden rounded-full bg-zinc-200/80"
-                title="紅塊為規則觸發區間，點擊時間軸任意位置可跳轉"
+                className="relative mb-3 space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-100/90 p-1.5 cursor-pointer"
+                title="紫色＝ROI 停留 · 橘色＝人流越線 · 下排為對應 GT，點擊可跳轉時間"
               >
-                <div className="pointer-events-none absolute inset-0">
+                {/* Lane 1: ROI & duration predictions */}
+                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/80">
                   {duration > 0 &&
-                    sortedEvents.map((ev) => {
-                      const leftPct = (ev.start_sec / duration) * 100;
-                      const widthPct = Math.max(1.5, ((ev.end_sec - ev.start_sec) / duration) * 100);
-                      const isTp = evaluation?.tp_pred_ids?.includes(ev.id);
-                      return (
-                        <div
-                          key={ev.id}
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`${isTp ? "[TP] " : ""}${ev.rule_name}: ${ev.message}`}
-                          className={`absolute top-0 bottom-1 ${isTp ? "bg-emerald-500/85" : "bg-rose-500/85"}`}
-                        />
-                      );
-                    })}
+                    sortedEvents
+                      .filter((ev) => resolveEventRuleId(ev) !== "builtin.line_crossing")
+                      .map((ev) => {
+                        const leftPct = (ev.start_sec / duration) * 100;
+                        const widthPct = Math.max(1.2, ((ev.end_sec - ev.start_sec) / duration) * 100);
+                        const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
+                        const md = matchByPredId[ev.id];
+                        const app = getRuleAppearance(resolveEventRuleId(ev));
+                        return (
+                          <div
+                            key={ev.id}
+                            style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                            title={`${app.shortLabel} (${ev.start_sec.toFixed(1)}s~${ev.end_sec.toFixed(1)}s) ${
+                              md ? `✓ TP (tIoU=${md.tiou.toFixed(2)})` : isFp ? "✗ FP (未達 tIoU)" : ""
+                            }`}
+                            className={`absolute inset-y-0 rounded-full ${app.barClass} ${
+                              isFp ? "opacity-55 ring-1 ring-rose-500" : "opacity-95"
+                            }`}
+                          />
+                        );
+                      })}
+                </div>
+
+                {/* Lane 2: Line crossing point predictions */}
+                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/80">
+                  {duration > 0 &&
+                    sortedEvents
+                      .filter((ev) => resolveEventRuleId(ev) === "builtin.line_crossing")
+                      .map((ev) => {
+                        const leftPct = (ev.start_sec / duration) * 100;
+                        const isFp = evaluation?.fp_pred_ids?.includes(ev.id);
+                        return (
+                          <div
+                            key={ev.id}
+                            style={{ left: `${leftPct}%`, width: "6px", transform: "translateX(-3px)" }}
+                            title={`人流越線 (${ev.start_sec.toFixed(1)}s): ${ev.message} ${
+                              isFp ? "✗ FP" : evaluation ? "✓ TP" : ""
+                            }`}
+                            className={`absolute inset-y-0 rounded-sm bg-amber-500 ${
+                              isFp ? "opacity-55 ring-1 ring-rose-600" : "opacity-95"
+                            }`}
+                          />
+                        );
+                      })}
+                </div>
+
+                {/* Lane 3: Ground Truth annotations (color-matched by rule label) */}
+                <div className="relative h-2.5 overflow-hidden rounded-full bg-zinc-200/70">
                   {duration > 0 &&
                     gtEvents.map((g) => {
                       const leftPct = (g.start_sec / duration) * 100;
-                      const widthPct = Math.max(1.5, ((g.end_sec - g.start_sec) / duration) * 100);
+                      const widthPct = Math.max(1.4, ((g.end_sec - g.start_sec) / duration) * 100);
                       const isFn = evaluation?.fn_gt_ids?.includes(g.id);
-                      const ruleColor = isFn
-                        ? "bg-amber-500"
-                        : g.label === "builtin.line_crossing"
-                        ? "bg-orange-500"
-                        : g.label === "builtin.roi_zone"
-                        ? "bg-violet-600"
-                        : "bg-emerald-700";
+                      const md = matchByGtId[g.id];
+                      const app = getRuleAppearance(g.label || "alert");
                       return (
                         <div
                           key={g.id}
                           style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`GT [${g.label}] (${isFn ? "FN 漏報" : "TP 命中"}): ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s`}
-                          className={`absolute bottom-0 h-1 ${ruleColor}`}
+                          title={`GT [${app.shortLabel}] ${g.start_sec.toFixed(1)}s~${g.end_sec.toFixed(1)}s ${
+                            isFn ? "✗ FN 漏報" : md ? `✓ TP (${md.tiou.toFixed(2)})` : ""
+                          }`}
+                          className={`absolute inset-y-0 rounded-full ${app.barClass} ${
+                            isFn ? "opacity-45 ring-2 ring-rose-500" : "opacity-90"
+                          }`}
                         />
                       );
                     })}
                 </div>
+
+                {/* Vertical Playhead */}
                 <div
                   style={{ left: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
-                  className="pointer-events-none absolute inset-y-0 w-1 rounded-full bg-indigo-600 shadow"
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-zinc-900 shadow"
                 />
               </div>
 
@@ -1349,7 +1625,7 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
                 <div className="hidden items-center gap-2 font-mono text-[11px] text-zinc-400 xl:flex">
                   {evaluation && evaluation.gt_count > 0 && (
                     <span className="flex items-center gap-1.5 text-[10px]">
-                      <BookmarkCheck className="h-3 w-3 text-emerald-600" /> 綠=TP · 紅=FP · 黃底=FN
+                      <BookmarkCheck className="h-3 w-3 text-emerald-600" /> tIoU≥{evalIou} · ±{evalTol}s
                     </span>
                   )}
                   <span>↑/↓ 換片 · N/P 事件 · I/O 標註 · Space 播放</span>
@@ -1363,9 +1639,14 @@ export const BatchReviewCenter: React.FC<BatchReviewCenterProps> = ({
       {sweepModalOpen && selectedRunId && (
         <EvalSweepModal
           runId={selectedRunId}
+          initialIouThreshold={evalIou}
+          initialToleranceSec={evalTol}
           onClose={() => setSweepModalOpen(false)}
           onApplyParams={async (ruleId, params) => {
             await handleRecompute({ ruleId, params });
+          }}
+          onApplyAllParams={async (items) => {
+            await handleRecompute(items);
           }}
         />
       )}

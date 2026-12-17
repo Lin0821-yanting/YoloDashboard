@@ -14,6 +14,7 @@ from app.engine.evaluation import (
     benchmark_run_strides,
     compare_runs,
     evaluate_run,
+    sweep_all_rules,
     sweep_run_parameters,
 )
 from app.rules.loader import rule_registry
@@ -38,8 +39,8 @@ class GroundTruthUpdateRequest(BaseModel):
 class SweepRequest(BaseModel):
     rule_id: Optional[str] = None
     param_grid: Optional[Dict[str, List[Any]]] = None
-    iou_threshold: float = 0.05
-    tolerance_sec: float = 1.0
+    iou_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    tolerance_sec: float = Field(default=0.0, ge=0.0, le=10.0)
 
 
 class CompareRunsRequest(BaseModel):
@@ -91,8 +92,8 @@ def api_delete_ground_truth(gt_id: str):
 def api_evaluate_run(
     run_id: str,
     rule_id: Optional[str] = Query(default=None),
-    iou_threshold: float = Query(default=0.05, ge=0.0, le=1.0),
-    tolerance_sec: float = Query(default=1.0, ge=0.0, le=10.0),
+    iou_threshold: float = Query(default=0.5, ge=0.0, le=1.0),
+    tolerance_sec: float = Query(default=0.0, ge=0.0, le=10.0),
 ):
     try:
         return evaluate_run(
@@ -113,6 +114,21 @@ def api_sweep_run(run_id: str, payload: SweepRequest):
             registry=rule_registry,
             rule_id=payload.rule_id,
             param_grid=payload.param_grid,
+            iou_threshold=payload.iou_threshold,
+            tolerance_sec=payload.tolerance_sec,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/api/runs/{run_id}/sweep-all")
+def api_sweep_all_rules(run_id: str, payload: SweepRequest):
+    try:
+        return sweep_all_rules(
+            run_id=run_id,
+            registry=rule_registry,
             iou_threshold=payload.iou_threshold,
             tolerance_sec=payload.tolerance_sec,
         )

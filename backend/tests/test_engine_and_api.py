@@ -151,7 +151,7 @@ def test_end_to_end_batch_run_ws_and_recompute(isolated_env, monkeypatch):
 
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["version"] == "0.7.0"
+        assert health["version"] == "0.7.1"
         assert "device_info" in health
         assert len(client.get("/api/rules").json()["rules"]) >= 4
 
@@ -1088,6 +1088,60 @@ def test_multi_rule_gt_and_sweep_isolation(isolated_env, monkeypatch):
         assert by_dwell[0.5]["total_alerts"] == 1
         assert by_dwell[3.0]["recall"] == 0.0
         assert by_dwell[3.0]["total_alerts"] == 0
+
+        # Sweep all rules simultaneously (WBS academic evaluation: both ROI + Line Crossing PR curves & AP)
+        sw_all = client.post(
+            f"/api/runs/{run_id}/sweep-all",
+            json={"iou_threshold": 0.5, "tolerance_sec": 0.0},
+        ).json()
+        assert len(sw_all["sweeps"]) == 2
+        assert sw_all["macro_ap"] == 1.0
+
+
+def test_academic_strict_tiou_and_spotting_matching():
+    """Verify strict tIoU rejects grazing tails and Action Spotting enforces exact window containment."""
+    from app.engine.evaluation import _compute_average_precision, match_intervals
+
+    # 1. Interval grazing tail: pred [43.1, 43.9] vs GT [38.49, 43.97] -> raw tIoU = 0.8 / 5.48 = 0.146
+    roi_preds = [{"id": "p1", "rule_id": "builtin.roi_zone", "start_sec": 43.1, "end_sec": 43.9}]
+    roi_gts = [{"id": "g1", "label": "builtin.roi_zone", "start_sec": 38.49, "end_sec": 43.97}]
+
+    strict = match_intervals(roi_preds, roi_gts, iou_threshold=0.5, tolerance_sec=0.0, rule_id_hint="builtin.roi_zone")
+    assert strict["tp"] == 0 and strict["fp"] == 1 and strict["fn"] == 1
+    assert strict["precision"] == 0.0
+
+    # Zero-touching edge should NEVER match when tolerance_sec=0.0
+    touch_preds = [{"id": "p2", "rule_id": "builtin.roi_zone", "start_sec": 37.5, "end_sec": 38.49}]
+    assert match_intervals(touch_preds, roi_gts, iou_threshold=0.05, tolerance_sec=0.0)["tp"] == 0
+
+    # 2. Point spotting (line_crossing): instant 19.3s inside [18.75, 21.04] -> TP; 17.5s outside -> FP/FN
+    line_gts = [{"id": "lg1", "label": "builtin.line_crossing", "start_sec": 18.75, "end_sec": 21.04}]
+    hit_spot = match_intervals(
+        [{"id": "lp1", "rule_id": "builtin.line_crossing", "start_sec": 19.3, "end_sec": 19.3}],
+        line_gts,
+        iou_threshold=0.5,
+        tolerance_sec=0.0,
+        rule_id_hint="builtin.line_crossing",
+    )
+    assert hit_spot["tp"] == 1 and hit_spot["matches"][0]["method"] == "spotting"
+
+    miss_spot = match_intervals(
+        [{"id": "lp2", "rule_id": "builtin.line_crossing", "start_sec": 18.0, "end_sec": 18.0}],
+        line_gts,
+        iou_threshold=0.5,
+        tolerance_sec=0.0,
+        rule_id_hint="builtin.line_crossing",
+    )
+    assert miss_spot["tp"] == 0 and miss_spot["fp"] == 1
+
+    # 3. VOC/COCO monotonic AP calculation sanity check
+    ap = _compute_average_precision([
+        {"recall": 0.33, "precision": 1.0},
+        {"recall": 0.67, "precision": 1.0},
+        {"recall": 1.0, "precision": 0.5},
+    ])
+    assert 0.8 <= ap <= 0.85
+
 
 
 

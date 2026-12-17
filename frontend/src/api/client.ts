@@ -6,6 +6,7 @@ import {
   ImageModelsResponse,
   ImagePredictResponse,
   ModelInspectInfo,
+  MultiRuleSweepResult,
   PreflightResponse,
   Project,
   QuickVideoSummary,
@@ -211,13 +212,19 @@ export const api = {
   deleteGroundTruth: (gtId: string) =>
     apiFetch<{ deleted: boolean }>(`/api/ground-truth/${gtId}`, { method: "DELETE" }),
 
-  evaluateRun: (runId: string, ruleId?: string) =>
-    apiFetch<RunEvaluationResult>(
-      ruleId
-        ? `/api/runs/${runId}/evaluate?rule_id=${encodeURIComponent(ruleId)}`
-        : `/api/runs/${runId}/evaluate`,
-      { method: "POST" }
-    ),
+  evaluateRun: (
+    runId: string,
+    opts?: { ruleId?: string; iouThreshold?: number; toleranceSec?: number }
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.ruleId) qs.set("rule_id", opts.ruleId);
+    if (opts?.iouThreshold !== undefined) qs.set("iou_threshold", String(opts.iouThreshold));
+    if (opts?.toleranceSec !== undefined) qs.set("tolerance_sec", String(opts.toleranceSec));
+    const q = qs.toString();
+    return apiFetch<RunEvaluationResult>(`/api/runs/${runId}/evaluate${q ? `?${q}` : ""}`, {
+      method: "POST",
+    });
+  },
   sweepRun: (
     runId: string,
     payload?: {
@@ -228,6 +235,14 @@ export const api = {
     }
   ) =>
     apiFetch<SweepResult>(`/api/runs/${runId}/sweep`, {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+  sweepAllRules: (
+    runId: string,
+    payload?: { iou_threshold?: number; tolerance_sec?: number }
+  ) =>
+    apiFetch<MultiRuleSweepResult>(`/api/runs/${runId}/sweep-all`, {
       method: "POST",
       body: JSON.stringify(payload || {}),
     }),

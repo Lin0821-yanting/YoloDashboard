@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.7.1] - 2026-12-17
+### Added
+- **三欄分色軌道時間軸與規則過濾（`BatchReviewCenter`）**：
+  - 將 ROI 停留（紫色）、人流越線（琥珀橘）與 GT 真實標註分列呈現於三層可視軌道與左側事件卡，支援 `[全部]` / `[ROI 停留]` / `[人流越線]` 一鍵過濾檢閱與 GT 標註。
+- **學術級評估準則與全規則並列 PR 分析（`evaluation.py` / `EvalSweepModal`）**：
+  - 區間型事件採用 **嚴格時間重疊率 tIoU**（預設 `tIoU ≥ 0.5, ±0.0s`，不再以容許視窗寬容湊數），越線瞬時事件採用 **Action Spotting 視窗判定**，並計算每條規則的 Interpolated AP、`mean_tiou` 與每筆事件匹配指標。
+  - 新增 `POST /api/runs/{run_id}/sweep-all` 與「全規則並列 PR」視窗，一次同時繪製 ROI 與越線兩條獨立 PR 曲線與計算 Macro-AP / Macro-F1。
+
 ## [v0.7.0] - 2026-12-17
 ### Added
 - **視覺化 AI Workflow 流程編輯器 (`ProjectsPage` / `WorkflowPalette` / `WorkflowInspector`)**：
